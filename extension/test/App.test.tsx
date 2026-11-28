@@ -81,6 +81,8 @@ function setupHost(over: Record<string, Handler> = {}) {
     listBranches: ({ repo }) => (repo === repoA.id ? branchesA : branchesB),
     compareSummary: () => summary3,
     fetch: () => ({ ok: true }),
+    // Diff bodies are not under test here; they just stay in their loading state.
+    fileDiff: () => new Promise(() => {}),
     ...over,
   };
   host.call.mockImplementation(async (method: string, params: unknown) => {

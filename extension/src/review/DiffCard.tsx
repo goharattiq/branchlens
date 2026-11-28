@@ -1,10 +1,16 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FileChange } from '../../../shared/types';
 import type { ViewedState } from '../lib/viewed';
+import { DiffView } from './DiffView';
 
 export interface DiffCardProps {
   file: FileChange;
   from: string;
   to: string;
+  repoId: string;
+  mode: 'split' | 'unified';
+  /** Set when the card shows a merge commit's own changes (Task 12). */
+  source?: { kind: 'merge'; commit: string };
   /** Pattern of the skip rule that matched, or null. */
   skippedBy: string | null;
   viewedState: ViewedState;
@@ -20,14 +26,34 @@ export function fileTitle(file: FileChange): string {
   return file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
 }
 
+/** Start loading a card's diff this far before it scrolls into view. */
+const LOAD_MARGIN = '800px';
+
 export function DiffCard(p: DiffCardProps) {
-  const { file } = p;
+  const { file, registerRef } = p;
+  const el = useRef<HTMLElement | null>(null);
+  // Without IntersectionObserver (tests, very old browsers) there is nothing to wait for.
+  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
+  const setRef = useCallback((node: HTMLElement | null) => {
+    el.current = node;
+    registerRef(node);
+  }, [registerRef]);
+  useEffect(() => {
+    const node = el.current;
+    if (nearViewport || !node) return;
+    const io = new IntersectionObserver(
+      (entries) => { if (entries.some((e) => e.isIntersecting)) { setNearViewport(true); io.disconnect(); } },
+      { rootMargin: LOAD_MARGIN },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [nearViewport]);
   const skipped = p.skippedBy !== null;
   const binary = file.additions === null || file.deletions === null;
   return (
     <section
       className="diff-card"
-      ref={p.registerRef}
+      ref={setRef}
       data-testid={`card-${file.path}`}
       data-path={file.path}
       data-skipped={skipped ? 'true' : 'false'}
@@ -51,7 +77,11 @@ export function DiffCard(p: DiffCardProps) {
       {skipped && <div className="diff-card-note">Skipped by rule {p.skippedBy}</div>}
       {p.saveError && <div className="diff-card-note diff-card-error" role="alert">{p.saveError}</div>}
       {p.expanded && (
-        <div className="diff-body" data-testid={`diff-body-${file.path}`}>Diff loads here</div>
+        <div className="diff-body" data-testid={`diff-body-${file.path}`}>
+          {nearViewport
+            ? <DiffView repoId={p.repoId} file={file} from={p.from} to={p.to} mode={p.mode} source={p.source} />
+            : <div className="diff-note">Loading diff…</div>}
+        </div>
       )}
     </section>
   );

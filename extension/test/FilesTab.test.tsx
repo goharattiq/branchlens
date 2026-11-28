@@ -2,6 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FileChange } from '../../shared/types';
+
+const host = vi.hoisted(() => ({ call: vi.fn() }));
+vi.mock('../src/lib/hostClient', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/hostClient')>();
+  return { ...actual, hostClient: { call: (...a: unknown[]) => host.call(...a) } };
+});
+
+import { __clearDiffCache } from '../src/review/DiffView';
 import { FilesTab } from '../src/review/FilesTab';
 import { viewedKey } from '../src/lib/viewed';
 
@@ -49,8 +57,64 @@ const card = (path: string) => screen.getByTestId(`card-${path}`);
 const body = (path: string) => screen.queryByTestId(`diff-body-${path}`);
 const checkbox = (path: string) => within(card(path)).getByRole('checkbox', { name: 'Viewed' }) as HTMLInputElement;
 
-beforeEach(() => installChrome());
+beforeEach(() => {
+  installChrome();
+  __clearDiffCache();
+  // Diffs never settle unless a test says otherwise, so cards stay in their loading state.
+  host.call.mockReset();
+  host.call.mockImplementation(() => new Promise(() => {}));
+});
 afterEach(cleanup);
+
+const DIFF = '@@ -1,2 +1,2 @@\n a\n-b\n+c\n';
+
+describe('FilesTab: diff mode toggle', () => {
+  it('defaults to unified, writes prefs.diffMode on toggle and renders two columns in split', async () => {
+    const user = userEvent.setup();
+    host.call.mockResolvedValue({ kind: 'diff', text: DIFF, nextChunk: null });
+    const { container } = renderTab();
+    await screen.findAllByText('@@ -1,2 +1,2 @@');
+    expect(container.querySelector('.diff-unified')).toBeTruthy();
+    expect(container.querySelector('.diff-split')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Unified' }).getAttribute('aria-pressed')).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Split' }));
+    await waitFor(() => expect(data.prefs).toEqual({ diffMode: 'split' }));
+    expect(container.querySelector('.diff-unified')).toBeNull();
+    expect(container.querySelectorAll('.diff-split').length).toBeGreaterThan(0);
+    expect(container.querySelector('.diff-split td.diff-code[data-side="left"]')).toBeTruthy();
+    expect(container.querySelector('.diff-split td.diff-code[data-side="right"]')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Split' }).getAttribute('aria-pressed')).toBe('true');
+    // Loaded diffs are not fetched again by the switch.
+    expect(host.call.mock.calls.filter((c) => c[0] === 'fileDiff')).toHaveLength(2);
+  });
+
+  it('starts in the remembered mode', async () => {
+    installChrome({ prefs: { diffMode: 'split' } });
+    host.call.mockResolvedValue({ kind: 'diff', text: DIFF, nextChunk: null });
+    const { container } = renderTab();
+    await screen.findAllByText('@@ -1,2 +1,2 @@');
+    expect(container.querySelector('.diff-split')).toBeTruthy();
+  });
+
+  it('follows a mode change made in another tab', async () => {
+    host.call.mockResolvedValue({ kind: 'diff', text: DIFF, nextChunk: null });
+    const { container } = renderTab();
+    await screen.findAllByText('@@ -1,2 +1,2 @@');
+    externalChange('prefs', { diffMode: 'split' });
+    await waitFor(() => expect(container.querySelector('.diff-split')).toBeTruthy());
+  });
+});
+
+describe('FilesTab: diff source', () => {
+  it('passes a merge source through to every card', async () => {
+    host.call.mockResolvedValue({ kind: 'diff', text: DIFF, nextChunk: null });
+    renderTab({ source: { kind: 'merge', commit: 'abc' } });
+    await screen.findAllByText('@@ -1,2 +1,2 @@');
+    const methods = new Set(host.call.mock.calls.map((c) => c[0]));
+    expect(methods).toEqual(new Set(['mergeCommitDiff']));
+    expect(host.call.mock.calls[0][1]).toMatchObject({ repo: REPO, commit: 'abc' });
+  });
+});
 
 describe('FilesTab: filter', () => {
   it('filters the tree and the card list together, case-insensitively', async () => {

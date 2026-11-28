@@ -15,17 +15,20 @@ export interface FilesTabProps {
   repoId: string;
   base: string;
   compare: string;
+  /** Set when the cards show a merge commit's own changes; passed to every card. */
+  source?: { kind: 'merge'; commit: string };
   onActiveFileChange?(path: string): void;
   /** Called whenever the viewed / skipped state or the file list changes. */
   onProgress?(p: Progress): void;
 }
 
 export function FilesTab(props: FilesTabProps) {
-  const { files, from, to, repoId, base, compare, onActiveFileChange, onProgress } = props;
+  const { files, from, to, repoId, base, compare, source, onActiveFileChange, onProgress } = props;
   const [query, setQuery] = useState('');
   const [viewed, setViewed] = useState<Record<string, string>>({});
   const [rulesGlobal, setRulesGlobal] = useState<string[] | null>(null);
   const [rulesRepo, setRulesRepo] = useState<Record<string, string[]>>({});
+  const [mode, setMode] = useState<'split' | 'unified'>('unified');
   const [ready, setReady] = useState(false);
   /**
    * Manual header toggles only. Each remembers the file's derived state (viewed state + skip rule)
@@ -40,19 +43,21 @@ export function FilesTab(props: FilesTabProps) {
 
   useEffect(() => {
     let alive = true;
-    void Promise.all([storage.get('viewed'), storage.get('rulesGlobal'), storage.get('rulesRepo')]).then(
-      ([v, g, r]) => {
-        if (!alive) return;
-        setViewed(v);
-        setRulesGlobal(g);
-        setRulesRepo(r);
-        setReady(true);
-      },
-    );
+    void Promise.all([
+      storage.get('viewed'), storage.get('rulesGlobal'), storage.get('rulesRepo'), storage.get('prefs'),
+    ]).then(([v, g, r, prefs]) => {
+      if (!alive) return;
+      setViewed(v);
+      setRulesGlobal(g);
+      setRulesRepo(r);
+      setMode(prefs.diffMode);
+      setReady(true);
+    });
     const offs = [
       storage.onChange('viewed', setViewed),
       storage.onChange('rulesGlobal', setRulesGlobal),
       storage.onChange('rulesRepo', setRulesRepo),
+      storage.onChange('prefs', (p) => setMode(p.diffMode)),
     ];
     return () => { alive = false; offs.forEach((off) => off()); };
   }, []);
@@ -124,6 +129,18 @@ export function FilesTab(props: FilesTabProps) {
     });
   };
 
+  const chooseMode = (next: 'split' | 'unified') => {
+    setMode(next);
+    // Read-modify-write so other preferences are never clobbered; a failed write only loses persistence.
+    writes.current = writes.current.then(async () => {
+      try {
+        await storage.set('prefs', { ...(await storage.get('prefs')), diffMode: next });
+      } catch {
+        // The choice still applies for this page.
+      }
+    });
+  };
+
   const select = (path: string) => {
     setActive(path);
     cards.current.get(path)?.scrollIntoView?.({ block: 'start' });
@@ -149,6 +166,16 @@ export function FilesTab(props: FilesTabProps) {
         </nav>
       </aside>
       <div className="files-cards">
+        <div className="diff-toolbar" role="group" aria-label="Diff layout">
+          {(['unified', 'split'] as const).map((m) => (
+            <button
+              key={m} type="button" className={`diff-toolbar-button${mode === m ? ' active' : ''}`}
+              aria-pressed={mode === m} onClick={() => chooseMode(m)}
+            >
+              {m === 'unified' ? 'Unified' : 'Split'}
+            </button>
+          ))}
+        </div>
         {visible.length === 0 && (
           <p className="files-empty">
             {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
@@ -157,7 +184,7 @@ export function FilesTab(props: FilesTabProps) {
         {visible.map((f) => (
           <DiffCard
             key={f.path}
-            file={f} from={from} to={to}
+            file={f} from={from} to={to} repoId={repoId} mode={mode} source={source}
             skippedBy={skipRule(f)?.pattern ?? null}
             viewedState={viewedOf(f)}
             onToggleViewed={() => toggleViewed(f)}
