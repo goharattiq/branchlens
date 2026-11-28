@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { RpcError } from '../lib/hostClient';
 import { Header, type Progress } from './Header';
 import { useReviewData } from './useReviewData';
@@ -29,6 +29,12 @@ export function ReviewShell() {
   useResolveSelection(sel, data.repos, data.branches);
   // Set by the Files tab (Task 10) once it knows how many files are reviewable and viewed.
   const [progress] = useState<Progress | null>(null);
+
+  // Most recently used repos first; ties keep discovery order (Array.sort is stable).
+  const sortedRepos = useMemo(() => {
+    const last = (id: string) => sel.repoState?.[id]?.lastOpened ?? 0;
+    return [...data.repos].sort((a, b) => last(b.id) - last(a.id));
+  }, [data.repos, sel.repoState]);
 
   const recent = (state.repo && sel.repoState?.[state.repo]?.recentBranches) || [];
 
@@ -62,7 +68,7 @@ export function ReviewShell() {
   return (
     <div className="page">
       <Header
-        repos={data.repos} repoId={state.repo} base={state.base} compare={state.compare}
+        repos={sortedRepos} repoId={state.repo} base={state.base} compare={state.compare}
         branches={data.branches} recent={recent} summary={data.summary} tab={state.tab}
         progress={progress} fetching={data.fetching} fetchError={data.fetchError}
         onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}

@@ -77,4 +77,24 @@ describe('Picker', () => {
     await user.click(screen.getByRole('button', { name: /Thing/ }));
     expect(optionLabels()).toEqual(['gamma', 'beta', 'alpha1h ago', 'Alphabet']);
   });
+
+  it('scrolls the newly active option into view on ArrowDown', async () => {
+    const scroll = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, ...a: unknown[]) {
+      scroll(this.textContent, ...a);
+    } as typeof orig;
+    try {
+      const { user } = setup();
+      await user.click(screen.getByRole('button', { name: /Thing/ }));
+      scroll.mockClear();
+      await user.keyboard('{ArrowDown}');
+      expect(scroll).toHaveBeenCalledWith('beta', { block: 'nearest' });
+      scroll.mockClear();
+      await user.keyboard('{ArrowDown}');
+      expect(scroll).toHaveBeenCalledWith('gamma', { block: 'nearest' });
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
 });

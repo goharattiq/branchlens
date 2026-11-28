@@ -23,6 +23,7 @@ export function Picker<T>(props: PickerProps<T>) {
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const listId = useId();
+  const activeRef = useRef<HTMLLIElement>(null);
 
   const ordered = useMemo(() => {
     const byKey = new Map(items.map((i) => [getKey(i), i]));
@@ -45,6 +46,11 @@ export function Picker<T>(props: PickerProps<T>) {
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
+
+  // Keep the keyboard-highlighted option visible inside the capped-height list.
+  useEffect(() => {
+    if (open) activeRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, active, visible]);
 
   const selected = value === null ? undefined : items.find((i) => getKey(i) === value);
   const buttonText = selected ? getLabel(selected) : value ?? placeholder;
@@ -94,7 +100,7 @@ export function Picker<T>(props: PickerProps<T>) {
                 const hint = getHint?.(item);
                 return (
                   <li
-                    key={key} role="option" aria-selected={key === value}
+                    key={key} ref={idx === active ? activeRef : undefined} role="option" aria-selected={key === value}
                     className={`picker-option${idx === active ? ' active' : ''}`}
                     onMouseEnter={() => setActive(idx)}
                     onMouseDown={(e) => e.preventDefault()}

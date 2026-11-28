@@ -203,7 +203,7 @@ describe('App: header and defaults', () => {
     expect(opts).toContain('wip2h ago · worktree');
   });
 
-  it('hides hidden repos from the picker and sorts by last opened', async () => {
+  it('hides hidden repos from the picker', async () => {
     installChrome({
       repoCache: { repos: [repoA, repoB], scannedAt: 1 },
       hiddenRepos: [repoA.id],
@@ -214,6 +214,26 @@ describe('App: header and defaults', () => {
     expect(pickerButton('Repo').textContent).toContain('beta');
     await user.click(pickerButton('Repo'));
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['beta']);
+  });
+
+  it('orders the repo picker by lastOpened descending, ties in discovery order', async () => {
+    const repoC: Repo = { ...repoB, id: '/p/gamma/.git', path: '/p/gamma', displayName: 'gamma' };
+    const repoD: Repo = { ...repoB, id: '/p/delta/.git', path: '/p/delta', displayName: 'delta' };
+    handlers.discoverRepos = () => [repoA, repoB, repoC, repoD];
+    installChrome({
+      repoCache: { repos: [repoA, repoB, repoC, repoD], scannedAt: 1 },
+      repoState: {
+        [repoC.id]: { recentBranches: [], lastOpened: 500 },
+        [repoB.id]: { recentBranches: [], lastOpened: 100 },
+      },
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText(SUMMARY);
+    await user.click(pickerButton('Repo'));
+    // gamma (500), beta (100) were opened before; alpha/delta never, so they keep discovery order.
+    // The page just opened gamma, which stays on top.
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['gamma', 'beta', 'alpha', 'delta']);
   });
 
   it('opens the most recently used repo', async () => {
