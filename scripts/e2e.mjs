@@ -73,9 +73,30 @@ function expectEq(actual, expected, what) {
 
 // ---------------------------------------------------------------- main
 
+for (const [what, file] of [['extension/dist', join(EXT_DIR, 'manifest.json')], ['host/dist', join(ROOT, 'host', 'dist', 'host', 'src', 'main.js')]]) {
+  if (!existsSync(file)) {
+    console.error(`${what} is missing (${file}): run \`npm run build\` first.`);
+    process.exit(2);
+  }
+}
+
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-e2e-')));
 let context;
 let exitCode = 1;
+let cleanup_ = null;
+let signalExit = null;
+/** Idempotent; every caller awaits the same run, so an early process.exit can't skip the rm. */
+function cleanup() {
+  cleanup_ ??= (async () => {
+    await context?.close().catch(() => {});
+    if (process.env.KEEP === '1') console.log(`KEEP=1: temp dir kept at ${tmp}`);
+    else rmSync(tmp, { recursive: true, force: true });
+  })();
+  return cleanup_;
+}
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.on(sig, () => { signalExit = code; void cleanup().finally(() => process.exit(code)); });
+}
 try {
   const projects = join(tmp, 'projects');
   const profile = join(tmp, 'profile');
@@ -93,6 +114,7 @@ try {
   git(second, 'checkout', '-q', '-b', 'feat');
   writeFileSync(join(second, 'a.txt'), 'one\ntwo\n');
   git(second, 'commit', '-qam', 'second change');
+  git(second, 'branch', 'alt', 'main');
   git(second, 'remote', 'add', 'origin', join(tmp, 'does-not-exist.git'));
 
   // Install the native host into the throw-away profile only.
@@ -101,6 +123,8 @@ try {
   const cfgPath = join(prefix, 'config.json');
   const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
   writeFileSync(cfgPath, JSON.stringify({ ...cfg, roots: [projects] }, null, 2) + '\n');
+
+  git(demo, 'branch', 'release', 'develop~1'); // a non-default base for the restore check
 
   const exe = findChromium();
   console.log(`Chromium: ${exe}`);
@@ -135,7 +159,7 @@ try {
   const reload = async () => { await page.reload(); await waitLoaded(); };
   const chooseFromPicker = async (label, optionText) => {
     await picker(label).click();
-    await page.locator('.picker-option', { hasText: optionText }).first().click();
+    await page.locator('.picker-option', { has: page.getByText(optionText, { exact: true }) }).first().click();
   };
 
   // Expected numbers come from git itself.
@@ -273,31 +297,70 @@ try {
     await page.waitForFunction((p) => !document.querySelector(`.diff-card[data-path="${p}"] input[type=checkbox]`).checked, first);
   });
 
+  // Clicks Fetch and waits for the whole busy cycle: the label goes to "Fetching…" (button disabled) and back.
+  const fetchAndSettle = async () => {
+    const btn = page.getByRole('button', { name: /Fetch/ });
+    await page.evaluate(() => {
+      window.__fetching = false;
+      new MutationObserver(() => {
+        if ([...document.querySelectorAll('button')].some((b) => b.textContent.includes('Fetching…') && b.disabled)) window.__fetching = true;
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    await btn.click();
+    await page.waitForFunction(() => window.__fetching === true);
+    await page.waitForFunction(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /Fetch/.test(x.textContent));
+      return b && !b.disabled && !b.textContent.includes('Fetching');
+    });
+  };
+
   await check('12. Fetch failure shows git\'s error text (unreachable remote); no-remote fetch is a quiet no-op', async () => {
     // The demo repo has no remote: git fetch succeeds silently, so there is nothing to show.
-    await page.getByRole('button', { name: /Fetch/ }).click();
-    await page.getByRole('button', { name: /^⟳ Fetch$|Fetch$/ }).waitFor();
-    await page.waitForTimeout(500);
+    await fetchAndSettle();
     expectEq(await page.locator('.notice-error').count(), 0, 'error notices after fetch with no remote');
     // A repo whose remote cannot be reached surfaces git's own message.
     await chooseFromPicker('Repo', 'second');
     await page.locator('.header-summary').waitFor();
-    await page.getByRole('button', { name: /Fetch/ }).click();
+    await fetchAndSettle();
     const alert = page.locator('.notice-error[role=alert]');
     await alert.waitFor();
     const text = await alert.textContent();
     expect(/Fetch failed:/.test(text) && /fatal|does not appear to be a git repository|could not read/i.test(text), `alert text: ${text}`);
+    expect(text.includes('Try running git fetch in a terminal.'), `terminal hint missing: ${text}`);
     return text.trim().slice(0, 100);
   });
 
-  await check('13. switching repos and back restores each repo\'s branches', async () => {
-    expectEq(await picker('Base').getAttribute('aria-label'), 'Base: main', 'second base');
-    expectEq(await picker('Compare').getAttribute('aria-label'), 'Compare: feat', 'second compare');
-    // Pick a non-default base in demo, go away and come back.
+  await check('13. switching repos and back restores each repo\'s chosen (non-default) branches', async () => {
+    const expectLabels = async (what, base, compare) => {
+      try {
+        await page.waitForFunction(([b, c]) => {
+          const label = (n) => document.querySelector(`.picker-button[aria-label^="${n}:"]`)?.getAttribute('aria-label');
+          return label('Base') === `Base: ${b}` && label('Compare') === `Compare: ${c}`;
+        }, [base, compare], { timeout: 8000 });
+      } catch {
+        const got = await page.locator('.picker-button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+        throw new Error(`${what}: expected Base: ${base} / Compare: ${compare}, got ${JSON.stringify(got)}`);
+      }
+    };
+    // Currently in "second" (defaults main <- feat). Choose a non-default compare.
+    await expectLabels('second defaults', 'main', 'feat');
+    await chooseFromPicker('Compare', 'alt');
+    await expectLabels('second after choosing', 'main', 'alt');
+    // In demo choose a non-default base and compare (defaults would be develop <- feature).
     await chooseFromPicker('Repo', 'demo');
+    await expectLabels('demo defaults', 'develop', 'feature');
+    await chooseFromPicker('Base', 'release');
+    await chooseFromPicker('Compare', 'develop');
+    await expectLabels('demo after choosing', 'release', 'develop');
     await page.locator('.header-summary').waitFor();
-    expectEq(await picker('Base').getAttribute('aria-label'), 'Base: develop', 'demo base');
-    expectEq(await picker('Compare').getAttribute('aria-label'), 'Compare: feature', 'demo compare');
+    // Away and back: each repo shows what was chosen there, not the defaults.
+    await chooseFromPicker('Repo', 'second');
+    await expectLabels('second restored', 'main', 'alt');
+    await chooseFromPicker('Repo', 'demo');
+    await expectLabels('demo restored', 'release', 'develop');
+    // A fresh page load without URL state reopens the last repo with its chosen branches.
+    await page.goto(REVIEW);
+    await expectLabels('fresh load', 'release', 'develop');
   });
 
   expect(errors.length === 0, `uncaught page errors: ${errors.join(' | ')}`);
@@ -309,8 +372,6 @@ try {
   console.error(`e2e aborted: ${e instanceof Error ? e.stack : e}`);
   exitCode = 1;
 } finally {
-  await context?.close().catch(() => {});
-  if (process.env.KEEP === '1') console.log(`KEEP=1: temp dir kept at ${tmp}`);
-  else rmSync(tmp, { recursive: true, force: true });
+  await cleanup();
 }
-process.exit(exitCode);
+process.exit(signalExit ?? exitCode);
