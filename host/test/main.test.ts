@@ -22,7 +22,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 function run(input: Buffer, wantResponses: number): Promise<{ responses: RpcResponse[]; stderr: string; code: number | null }> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [mainJs], {
-      env: { ...process.env, LBR_CONFIG: join(tmp, 'config.json') },
+      env: { ...process.env, BRANCHLENS_CONFIG: join(tmp, 'config.json') },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const reader = new MessageReader();

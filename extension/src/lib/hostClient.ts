@@ -1,6 +1,6 @@
 import type { ErrorCode, MethodName, RpcRequest, RpcResponse } from '../../../shared/types';
 
-export const HOST_NAME = 'com.localbranchreview.host';
+export const HOST_NAME = 'com.branchlens.host';
 
 export type HostStatus = 'connected' | 'notInstalled' | 'disconnected';
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds a demo repository for trying Local Branch Review.
-#   make-demo-repo.sh [TARGET_DIR]        (default: ~/lbr-demo)
+# Builds a demo repository for trying BranchLens.
+#   make-demo-repo.sh [TARGET_DIR]        (default: ~/branchlens-demo)
 #
 # Creates TARGET_DIR/demo with:
 #   - branch `develop` and branch `feature` (checked out), no remote
@@ -11,7 +11,7 @@
 # Add TARGET_DIR as a project folder in the extension.
 set -euo pipefail
 
-TARGET="${1:-$HOME/lbr-demo}"
+TARGET="${1:-$HOME/branchlens-demo}"
 REPO="$TARGET/demo"
 
 if [ -e "$REPO" ]; then
@@ -84,4 +84,4 @@ echo ".claude/" >> .git/info/exclude
 git worktree add -q -b wt1 .claude/worktrees/wt1 develop
 
 echo "Demo repo created at $REPO (checked out: feature, base: develop)."
-echo "Add \"$TARGET\" as a project folder in Local Branch Review."
+echo "Add \"$TARGET\" as a project folder in BranchLens."

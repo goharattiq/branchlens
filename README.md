@@ -1,4 +1,4 @@
-# Local Branch Review
+# BranchLens
 
 A Chrome extension for self-reviewing committed work on a local git branch before you open a GitHub PR.
 Go through your branch the way a reviewer would on GitHub's PR page: commits, file-by-file diffs,
@@ -15,7 +15,7 @@ Requirements: macOS, Google Chrome, Node.js 18+, git (2.36+ recommended for the 
 ```sh
 npm install
 npm run build            # builds the native host (host/dist) and the extension (extension/dist)
-./install/install.sh     # installs the host into ~/.local-branch-review and registers it with Chrome
+./install/install.sh     # installs the host into ~/.branchlens and registers it with Chrome
 ```
 
 Then load the extension:
@@ -76,10 +76,10 @@ file offers "Skip files like this..." with a pre-filled repo rule.
 ## Try it on a demo repo
 
 ```sh
-bash scripts/make-demo-repo.sh            # creates ~/lbr-demo/demo (or pass a target directory)
+bash scripts/make-demo-repo.sh            # creates ~/branchlens-demo/demo (or pass a target directory)
 ```
 
-Add `~/lbr-demo` as a project folder. The demo has a `feature` branch against `develop` with a rename, a
+Add `~/branchlens-demo` as a project folder. The demo has a `feature` branch against `develop` with a rename, a
 binary file, a lockfile, a unicode path, a merge from `develop` with a hand-resolved conflict, and a linked
 worktree.
 
@@ -94,14 +94,14 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]   # read-only: host 
 ```
 
 `test:e2e` needs a Chromium already cached by Playwright (`~/Library/Caches/ms-playwright/chromium-*`, or set
-`LBR_CHROMIUM`). It builds its own demo repo and its own profile and never touches your real Chrome profile
-or `~/.local-branch-review`. Set `KEEP=1` to keep the temp directory.
+`BRANCHLENS_CHROMIUM`). It builds its own demo repo and its own profile and never touches your real Chrome profile
+or `~/.branchlens`. Set `KEEP=1` to keep the temp directory.
 
 ## Uninstall
 
-1. Delete the host and its config: `rm -rf ~/.local-branch-review`
+1. Delete the host and its config: `rm -rf ~/.branchlens`
 2. Delete the host manifest:
-   `rm "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.localbranchreview.host.json"`
+   `rm "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json"`
 3. Remove the extension at `chrome://extensions`.
 
 ## Troubleshooting

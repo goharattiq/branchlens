@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Installs the Local Branch Review native messaging host (macOS + Google Chrome).
+# Installs the BranchLens native messaging host (macOS + Google Chrome).
 #   install.sh [--prefix DIR] [--manifest-dir DIR]
-# LBR_INSTALL_NODE=/path/to/node uses that node instead of the one your login shell finds.
+# BRANCHLENS_INSTALL_NODE=/path/to/node uses that node instead of the one your login shell finds.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
-HOST_NAME="com.localbranchreview.host"
-PREFIX="$HOME/.local-branch-review"
+HOST_NAME="com.branchlens.host"
+PREFIX="$HOME/.branchlens"
 MANIFEST_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
 
 usage() { echo "Usage: install.sh [--prefix DIR] [--manifest-dir DIR]" >&2; }
@@ -36,8 +36,8 @@ resolve() {
   esac
 }
 
-if [ -n "${LBR_INSTALL_NODE:-}" ]; then
-  NODE="$LBR_INSTALL_NODE"
+if [ -n "${BRANCHLENS_INSTALL_NODE:-}" ]; then
+  NODE="$BRANCHLENS_INSTALL_NODE"
 else
   NODE="$(resolve node)" || { echo "Error: node was not found. Install Node.js 18+ and re-run." >&2; exit 1; }
 fi
@@ -98,7 +98,7 @@ fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + "\n");
 
 fs.writeFileSync(manifestPath, JSON.stringify({
   name,
-  description: "Local Branch Review git helper",
+  description: "BranchLens git helper",
   path: launcher,
   type: "stdio",
   allowed_origins: ["chrome-extension://" + extId + "/"],
@@ -106,7 +106,7 @@ fs.writeFileSync(manifestPath, JSON.stringify({
 ' "$HERE/launcher.sh.tmpl" "$PREFIX/launcher.sh" "$NODE" "$PREFIX/host/host/src/main.js" "$PREFIX/config.json" "$PREFIX/config.json" "$GIT" "$MANIFEST_DIR/$HOST_NAME.json" "$HOST_NAME" "$EXT_ID"
 
 cat <<MSG
-Installed Local Branch Review native host.
+Installed BranchLens native host.
   host:      $PREFIX/host
   launcher:  $PREFIX/launcher.sh
   config:    $PREFIX/config.json  (node: $NODE, git: $GIT)

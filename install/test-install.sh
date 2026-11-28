@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hermetic installer test: only ever installs under a mktemp dir, never the real
-# ~/.local-branch-review or Chrome's NativeMessagingHosts directory.
+# ~/.branchlens or Chrome's NativeMessagingHosts directory.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,7 +10,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 PREFIX="$TMP/p dir"          # a space in the path on purpose
 MANIFEST_DIR="$TMP/m"
-MANIFEST="$MANIFEST_DIR/com.localbranchreview.host.json"
+MANIFEST="$MANIFEST_DIR/com.branchlens.host.json"
 EXT_ID="$(tr -d '[:space:]' < "$ROOT/extension/extension-id.txt")"
 
 # Resolve node the same way the installer does.
@@ -33,8 +33,8 @@ js '
 const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const [prefix, id] = process.argv.slice(2);
 const assert = (c, msg) => { if (!c) { console.error("FAIL: " + msg); process.exit(1); } };
-assert(m.name === "com.localbranchreview.host", "name: " + m.name);
-assert(m.description === "Local Branch Review git helper", "description: " + m.description);
+assert(m.name === "com.branchlens.host", "name: " + m.name);
+assert(m.description === "BranchLens git helper", "description: " + m.description);
 assert(m.type === "stdio", "type: " + m.type);
 assert(m.path === prefix + "/launcher.sh", "path: " + m.path);
 assert(Array.isArray(m.allowed_origins) && m.allowed_origins.length === 1, "allowed_origins length");
@@ -103,7 +103,7 @@ assert(c.gitPath !== "/stale/git" && require("path").isAbsolute(c.gitPath), "git
 mkdir -p "$TMP/old-node"
 printf '#!/bin/sh\necho v16.20.2\n' > "$TMP/old-node/node"
 chmod +x "$TMP/old-node/node"
-if LBR_INSTALL_NODE="$TMP/old-node/node" bash "$HERE/install.sh" --prefix "$TMP/old-prefix" --manifest-dir "$TMP/old-m" >"$TMP/old.out" 2>&1; then
+if BRANCHLENS_INSTALL_NODE="$TMP/old-node/node" bash "$HERE/install.sh" --prefix "$TMP/old-prefix" --manifest-dir "$TMP/old-m" >"$TMP/old.out" 2>&1; then
   cat "$TMP/old.out" >&2; fail "installer accepted node v16"
 fi
 grep -q "Node.js 18" "$TMP/old.out" || { cat "$TMP/old.out" >&2; fail "no clear message for an old node"; }

@@ -4,9 +4,9 @@
 //
 //   npm run build && npm run test:e2e
 //
-// Env: KEEP=1 keeps the temp dir; LBR_E2E_SCREENSHOT=<file> overrides where the Files-tab screenshot goes
-// (default: <os tmpdir>/lbr-e2e-files-tab.png, outside the cleaned-up temp dir).
-// Never touches the real Chrome profile or ~/.local-branch-review.
+// Env: KEEP=1 keeps the temp dir; BRANCHLENS_E2E_SCREENSHOT=<file> overrides where the Files-tab screenshot goes
+// (default: <os tmpdir>/branchlens-e2e-files-tab.png, outside the cleaned-up temp dir).
+// Never touches the real Chrome profile or ~/.branchlens.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -18,13 +18,13 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = join(ROOT, 'extension', 'dist');
 const EXT_ID = readFileSync(join(ROOT, 'extension', 'extension-id.txt'), 'utf8').trim();
 const REVIEW = `chrome-extension://${EXT_ID}/review.html`;
-const SHOT = process.env.LBR_E2E_SCREENSHOT ?? join(tmpdir(), 'lbr-e2e-files-tab.png');
+const SHOT = process.env.BRANCHLENS_E2E_SCREENSHOT ?? join(tmpdir(), 'branchlens-e2e-files-tab.png');
 const TIMEOUT = 20_000;
 
 // ---------------------------------------------------------------- environment
 
 function findChromium() {
-  if (process.env.LBR_CHROMIUM) return process.env.LBR_CHROMIUM;
+  if (process.env.BRANCHLENS_CHROMIUM) return process.env.BRANCHLENS_CHROMIUM;
   const cache = join(homedir(), 'Library', 'Caches', 'ms-playwright');
   const dirs = existsSync(cache)
     ? readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)))
@@ -38,7 +38,7 @@ function findChromium() {
       }
     }
   }
-  throw new Error('No cached Chromium found in ~/Library/Caches/ms-playwright (set LBR_CHROMIUM to override).');
+  throw new Error('No cached Chromium found in ~/Library/Caches/ms-playwright (set BRANCHLENS_CHROMIUM to override).');
 }
 
 const GIT_ENV = {
@@ -80,7 +80,7 @@ for (const [what, file] of [['extension/dist', join(EXT_DIR, 'manifest.json')], 
   }
 }
 
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-e2e-')));
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'branchlens-e2e-')));
 let context;
 let exitCode = 1;
 let cleanup_ = null;

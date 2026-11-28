@@ -7,7 +7,7 @@ export function Options() {
   const { repos, scanning, scanError, rescan } = useRepos();
   return (
     <div className="options">
-      <h1>Local Branch Review settings</h1>
+      <h1>BranchLens settings</h1>
       <RootsSection scanning={scanning} scanError={scanError} onRescan={rescan} />
       <ReposSection repos={repos} scanning={scanning} />
       <RulesSection repos={repos} />

@@ -11,7 +11,7 @@ export function SetupScreen() {
   return (
     <div className="screen">
       <h1>Install the git helper</h1>
-      <p>Local Branch Review needs a small helper program that runs git on your machine. It isn't installed yet.</p>
+      <p>BranchLens needs a small helper program that runs git on your machine. It isn't installed yet.</p>
       <ol>
         <li>In this project folder run <code>./install/install.sh</code></li>
         <li>Reload this page</li>

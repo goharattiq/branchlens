@@ -8,13 +8,13 @@ import { createHandlers } from './methods';
 /** Chrome drops the connection when a host message exceeds 1 MB. */
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 
-const configFile = process.env.LBR_CONFIG || join(homedir(), '.local-branch-review', 'config.json');
+const configFile = process.env.BRANCHLENS_CONFIG || join(homedir(), '.branchlens', 'config.json');
 const handlers = createHandlers({ configFile });
 const reader = new MessageReader();
 const inFlight = new Set<Promise<void>>();
 
 function log(msg: string): void {
-  process.stderr.write(`[local-branch-review] ${msg}\n`);
+  process.stderr.write(`[branchlens] ${msg}\n`);
 }
 
 function send(res: RpcResponse): void {

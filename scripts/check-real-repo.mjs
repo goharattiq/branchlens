@@ -38,7 +38,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'lbr-real-'));
 const configFile = join(tmp, 'config.json');
 writeFileSync(configFile, JSON.stringify({ roots: [root], gitPath: 'git' }));
 
-const host = spawn('node', [HOST_MAIN], { env: { ...process.env, LBR_CONFIG: configFile }, stdio: ['pipe', 'pipe', 'inherit'] });
+const host = spawn('node', [HOST_MAIN], { env: { ...process.env, BRANCHLENS_CONFIG: configFile }, stdio: ['pipe', 'pipe', 'inherit'] });
 let buf = Buffer.alloc(0);
 const waiting = new Map();
 host.stdout.on('data', (chunk) => {
