@@ -20,6 +20,8 @@ export interface DiffCardProps {
   expanded: boolean;
   onToggleExpanded(): void;
   registerRef(el: HTMLElement | null): void;
+  /** The file keyboard navigation (or the tree) last moved to. */
+  active?: boolean;
   /** Inline error from the last failed Viewed write. */
   saveError?: string | null;
 }
@@ -54,7 +56,8 @@ export function DiffCard(p: DiffCardProps) {
   const binary = file.additions === null || file.deletions === null;
   return (
     <section
-      className="diff-card"
+      className={`diff-card${p.active ? ' is-active' : ''}`}
+      aria-current={p.active ? 'true' : undefined}
       ref={setRef}
       data-testid={`card-${file.path}`}
       data-path={file.path}

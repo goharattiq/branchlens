@@ -6,6 +6,8 @@ import { markViewed, progress, unmarkViewed, viewedKey, viewedStateFor, type Vie
 import { DiffCard } from './DiffCard';
 import { buildTree, FileTree, filterFiles, type TreeFileState } from './FileTree';
 import type { Progress } from './Header';
+import { ShortcutHelp } from './ShortcutHelp';
+import { useShortcuts } from './useShortcuts';
 
 export interface FilesTabProps {
   files: FileChange[];
@@ -43,7 +45,9 @@ export function FilesTab(props: FilesTabProps) {
   /** Files whose last Viewed write failed. */
   const [saveErrors, setSaveErrors] = useState<Record<string, true>>({});
   const [active, setActive] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const cards = useRef(new Map<string, HTMLElement>());
+  const filterInput = useRef<HTMLInputElement>(null);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
@@ -163,6 +167,30 @@ export function FilesTab(props: FilesTabProps) {
     else cards.current.delete(path);
   };
 
+  /** The last file navigated to, else the topmost card at or below the viewport top, else the first. */
+  const currentFile = (): FileChange | undefined => {
+    const navigated = visible.find((f) => f.path === active);
+    if (navigated) return navigated;
+    return visible.find((f) => (cards.current.get(f.path)?.getBoundingClientRect().top ?? -1) >= 0) ?? visible[0];
+  };
+  const step = (delta: 1 | -1) => {
+    // From no (visible) active file, both directions start at the first file.
+    const at = visible.findIndex((f) => f.path === active);
+    const target = at === -1 ? visible[0] : visible[at + delta];
+    if (target) select(target.path);
+  };
+  useShortcuts({
+    next: () => { if (ready && !helpOpen) step(1); },
+    prev: () => { if (ready && !helpOpen) step(-1); },
+    toggleViewed: () => {
+      if (!ready || helpOpen) return;
+      const f = currentFile();
+      if (f) toggleViewed(f);
+    },
+    focusFilter: () => { if (ready && !helpOpen) filterInput.current?.focus(); },
+    showHelp: () => { if (ready) setHelpOpen(true); },
+  });
+
   if (!ready) return <div className="files-tab files-loading" aria-busy="true" />;
 
   return (
@@ -170,22 +198,25 @@ export function FilesTab(props: FilesTabProps) {
       <aside className="files-sidebar">
         <input
           type="text" className="text-input files-filter" placeholder="Filter files"
-          aria-label="Filter files" value={query} onChange={(e) => setQuery(e.target.value)}
+          aria-label="Filter files" ref={filterInput} value={query} onChange={(e) => setQuery(e.target.value)}
         />
         <nav className="file-tree" aria-label="File tree">
           <FileTree nodes={tree} stateFor={treeState} activePath={active} onSelect={select} />
         </nav>
       </aside>
       <div className="files-cards">
-        <div className="diff-toolbar" role="group" aria-label="Diff layout">
-          {(['unified', 'split'] as const).map((m) => (
-            <button
-              key={m} type="button" className={`diff-toolbar-button${mode === m ? ' active' : ''}`}
-              aria-pressed={mode === m} onClick={() => chooseMode(m)}
-            >
-              {m === 'unified' ? 'Unified' : 'Split'}
-            </button>
-          ))}
+        <div className="files-toolbar">
+          <div className="diff-toolbar" role="group" aria-label="Diff layout">
+            {(['unified', 'split'] as const).map((m) => (
+              <button
+                key={m} type="button" className={`diff-toolbar-button${mode === m ? ' active' : ''}`}
+                aria-pressed={mode === m} onClick={() => chooseMode(m)}
+              >
+                {m === 'unified' ? 'Unified' : 'Split'}
+              </button>
+            ))}
+          </div>
+          <span className="shortcut-hint">Press ? for shortcuts</span>
         </div>
         {visible.length === 0 && (
           <p className="files-empty">
@@ -205,9 +236,11 @@ export function FilesTab(props: FilesTabProps) {
               setOverride((o) => ({ ...o, [f.path]: { expanded: !isExpanded(f), sig: sigOf(f) } }))}
             saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
             registerRef={register(f.path)}
+            active={active === f.path}
           />
         ))}
       </div>
+      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }
