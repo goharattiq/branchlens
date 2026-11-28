@@ -2,31 +2,38 @@ import { useState } from 'react';
 import type { Repo } from '../../../shared/types';
 import { hostClient } from '../lib/hostClient';
 import { storage } from '../lib/storage';
+import { Blankslate } from '../ui/Blankslate';
+import { Icon } from '../ui/Icon';
 
 export function ConnectingScreen() {
-  return <div className="screen"><p>Connecting to the git helper…</p></div>;
+  return (
+    <div className="screen blankslate blankslate-spacious" aria-busy="true">
+      <span className="spinner" aria-hidden="true" />
+      <p className="blankslate-body">Connecting to the git helper…</p>
+    </div>
+  );
 }
 
 export function SetupScreen() {
   return (
-    <div className="screen">
-      <h1>Install the git helper</h1>
+    <Blankslate illustration="unplugged" title="Install the git helper" headingLevel={1} spacious>
       <p>BranchLens needs a small helper program that runs git on your machine. It isn't installed yet.</p>
-      <ol>
+      <ol className="steps">
         <li>In this project folder run <code>./install/install.sh</code></li>
         <li>Reload this page</li>
       </ol>
-    </div>
+    </Blankslate>
   );
 }
 
 export function HostErrorScreen({ message, onRetry }: { message: string; onRetry(): void }) {
   return (
-    <div className="screen">
-      <h1>Can't reach the git helper</h1>
+    <Blankslate
+      illustration="broken" title="Can't reach the git helper" headingLevel={1} spacious
+      action={<button type="button" className="button primary" onClick={onRetry}><Icon name="sync" />Retry</button>}
+    >
       <p>{message}</p>
-      <button type="button" className="button" onClick={onRetry}>Retry</button>
-    </div>
+    </Blankslate>
   );
 }
 
@@ -53,8 +60,7 @@ export function AddRootScreen({ onAdded }: { onAdded(roots: string[]): void }) {
   };
 
   return (
-    <div className="screen">
-      <h1>Add your projects folder</h1>
+    <Blankslate illustration="folder" title="Add your projects folder" headingLevel={1} spacious>
       <p>Every git repository inside it (up to four levels deep) will be found automatically.</p>
       <form onSubmit={submit} className="root-form">
         <input
@@ -66,6 +72,6 @@ export function AddRootScreen({ onAdded }: { onAdded(roots: string[]): void }) {
         </button>
       </form>
       {error && <p role="alert" className="notice notice-error">{error}</p>}
-    </div>
+    </Blankslate>
   );
 }

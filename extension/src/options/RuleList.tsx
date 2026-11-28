@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { INVALID_PATTERN_MESSAGE } from '../lib/ruleStore';
 import { isValidPattern } from '../lib/rules';
+import { Icon } from '../ui/Icon';
 import { errorMessage } from './errorMessage';
 
 interface Props {
@@ -82,11 +83,11 @@ export function RuleList({ rules, countFor, onChange, emptyText }: Props) {
               <>
                 <code className="options-grow">{rule}</code>
                 {countFor && <span className="muted rule-count">{plural(countFor(rule))}</span>}
-                <button type="button" className="button" aria-label={`Edit ${rule}`} onClick={() => startEdit(i)}>Edit</button>
+                <button type="button" className="button" aria-label={`Edit ${rule}`} onClick={() => startEdit(i)}><Icon name="pencil" />Edit</button>
                 <button
-                  type="button" className="button" aria-label={`Delete ${rule}`} disabled={saving}
+                  type="button" className="button button-danger" aria-label={`Delete ${rule}`} disabled={saving}
                   onClick={() => void remove(i)}
-                >Delete</button>
+                ><Icon name="trash" />Delete</button>
               </>
             )}
           </li>
@@ -97,7 +98,7 @@ export function RuleList({ rules, countFor, onChange, emptyText }: Props) {
           type="text" className="text-input options-grow" aria-label="New pattern" placeholder="e.g. migrations/**"
           value={draft} onChange={(e) => { setDraft(e.target.value); setError(null); }}
         />
-        <button type="submit" className="button primary" disabled={saving}>Add rule</button>
+        <button type="submit" className="button primary" disabled={saving}><Icon name="plus" />Add rule</button>
       </form>
       {error && <p role="alert" className="notice notice-error">{error}</p>}
     </div>

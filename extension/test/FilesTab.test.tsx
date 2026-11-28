@@ -208,7 +208,7 @@ describe('FilesTab: viewed', () => {
     expect(checkbox('src/api/users.py').checked).toBe(true);
     const tree = screen.getByRole('navigation', { name: 'File tree' });
     const row = within(tree).getByText('users.py').closest('[data-path]') as HTMLElement;
-    expect(within(row).getByLabelText('viewed').textContent).toBe('✓');
+    expect(within(row).getByLabelText('viewed').querySelector('svg')).toBeTruthy();
   });
 
   it('unticking expands the card again and removes the stored mark', async () => {

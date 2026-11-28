@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FileChange } from '../../../shared/types';
 import type { ViewedState } from '../lib/viewed';
+import { CopyButton } from '../ui/CopyButton';
+import { Icon } from '../ui/Icon';
+import { DiffSkeleton } from '../ui/Skeleton';
+import { DiffStat } from './Header';
 import { DiffView } from './DiffView';
 
 export interface DiffCardProps {
@@ -69,13 +73,17 @@ export function DiffCard(p: DiffCardProps) {
           type="button" className="diff-card-toggle" aria-expanded={p.expanded}
           onClick={p.onToggleExpanded}
         >
-          <span className="tree-chevron" aria-hidden="true">{p.expanded ? '▾' : '▸'}</span>
+          <Icon name={p.expanded ? 'chevronDown' : 'chevronRight'} className="diff-card-chevron" />
           <span className="diff-card-title">{fileTitle(file)}</span>
         </button>
-        {p.viewedState === 'changedSinceViewed' && <span className="card-tag">changed since viewed</span>}
+        <CopyButton text={file.path} label="Copy path" />
+        <span className="header-spacer" />
+        {skipped && <span className="card-tag">skipped</span>}
+        {p.viewedState === 'changedSinceViewed' && <span className="card-tag card-tag-attention">changed since viewed</span>}
         <span className="diff-card-stats">{binary ? 'Binary' : `+${file.additions} −${file.deletions}`}</span>
+        {!binary && <DiffStat additions={file.additions ?? 0} deletions={file.deletions ?? 0} />}
         {!p.hideViewed && (
-          <label className="diff-card-viewed">
+          <label className="diff-card-viewed" title="Mark as viewed (v)">
             <input type="checkbox" checked={p.viewedState === 'viewed'} onChange={p.onToggleViewed} />
             Viewed
           </label>
@@ -87,7 +95,7 @@ export function DiffCard(p: DiffCardProps) {
         <div className="diff-body" data-testid={`diff-body-${file.path}`}>
           {nearViewport
             ? <DiffView repoId={p.repoId} file={file} from={p.from} to={p.to} mode={p.mode} source={p.source} />
-            : <div className="diff-note">Loading diff…</div>}
+            : <DiffSkeleton label="Loading diff…" />}
         </div>
       )}
     </section>

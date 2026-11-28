@@ -5,7 +5,8 @@
 //   npm run build && npm run test:e2e
 //
 // Env: KEEP=1 keeps the temp dir; BRANCHLENS_E2E_SCREENSHOT=<file> overrides where the Files-tab screenshot goes
-// (default: <os tmpdir>/branchlens-e2e-files-tab.png, outside the cleaned-up temp dir).
+// (default: <os tmpdir>/branchlens-e2e-files-tab.png, outside the cleaned-up temp dir);
+// BRANCHLENS_E2E_SHOTS=<dir> also writes the README screenshots there (npm run screenshots).
 // Never touches the real Chrome profile or ~/.branchlens.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ const EXT_DIR = join(ROOT, 'extension', 'dist');
 const EXT_ID = readFileSync(join(ROOT, 'extension', 'extension-id.txt'), 'utf8').trim();
 const REVIEW = `chrome-extension://${EXT_ID}/review.html`;
 const SHOT = process.env.BRANCHLENS_E2E_SCREENSHOT ?? join(tmpdir(), 'branchlens-e2e-files-tab.png');
+const SHOTS_DIR = process.env.BRANCHLENS_E2E_SHOTS ? resolve(process.env.BRANCHLENS_E2E_SHOTS) : null;
 const TIMEOUT = 20_000;
 
 // ---------------------------------------------------------------- environment
@@ -251,7 +253,7 @@ try {
   });
 
   await check('9. clicking the merge commit shows only conflict.txt', async () => {
-    await page.getByRole('button', { name: /^Commits/ }).click();
+    await page.getByRole('tab', { name: /^Commits/ }).click();
     const row = (subject) => page.locator('.commit-row', { has: page.locator('.commit-subject', { hasText: subject }) });
     expect(await row('Merge develop into feature').locator('.card-tag').count() === 1, 'merge tag missing');
     await row('Merge develop into feature').locator('.commit-subject').click();
@@ -264,10 +266,10 @@ try {
 
   await check('10. shift-click across the merge shows the range-stop hint', async () => {
     const row = (subject) => page.locator('.commit-row', { has: page.locator('.commit-subject', { hasText: subject }) });
-    await page.getByRole('button', { name: /^Commits/ }).click();
+    await page.getByRole('tab', { name: /^Commits/ }).click();
     await row('Export d from app.js').locator('.commit-subject').click();
     await page.locator('.selection-banner').waitFor();
-    await page.getByRole('button', { name: /^Commits/ }).click();
+    await page.getByRole('tab', { name: /^Commits/ }).click();
     await row('Change conflict.txt on feature').locator('.commit-subject').click({ modifiers: ['Shift'] });
     // Export d + Export c are above the merge, so the range stops there: Files tab, 2 commits, hint under the banner.
     const hint = page.locator('.selection-hint, .commit-hint');
@@ -362,6 +364,73 @@ try {
     await page.goto(REVIEW);
     await expectLabels('fresh load', 'release', 'develop');
   });
+
+  await check('14. theme switch forces light or dark over the system scheme and survives a reload', async () => {
+    const state = () => page.evaluate(() => ({
+      attr: document.documentElement.dataset.theme ?? null,
+      bg: getComputedStyle(document.body).backgroundColor,
+    }));
+    const DARK = 'rgb(13, 17, 23)';
+    const LIGHT = 'rgb(255, 255, 255)';
+    await page.emulateMedia({ colorScheme: 'light' });
+    await open('?tab=files');
+    expectEq((await state()).bg, LIGHT, 'system light background');
+    await page.getByRole('radio', { name: 'Dark theme' }).click();
+    expectEq(JSON.stringify(await state()), JSON.stringify({ attr: 'dark', bg: DARK }), 'forced dark under a light system');
+    await page.waitForFunction(async () => (await chrome.storage.local.get('prefs')).prefs?.theme === 'dark');
+    await reload();
+    expectEq(JSON.stringify(await state()), JSON.stringify({ attr: 'dark', bg: DARK }), 'dark after reload');
+    expectEq((await page.evaluate(async () => (await chrome.storage.local.get('prefs')).prefs)).diffMode, 'unified', 'diff layout preference kept');
+    await page.goto(REVIEW.replace('review.html', 'options.html'));
+    await page.getByRole('radio', { name: 'Dark' }).waitFor();
+    expectEq((await state()).bg, DARK, 'options page follows');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.getByRole('radio', { name: 'Light' }).click();
+    expectEq(JSON.stringify(await state()), JSON.stringify({ attr: 'light', bg: LIGHT }), 'forced light under a dark system');
+    await page.getByRole('radio', { name: 'System' }).click();
+    expectEq(JSON.stringify(await state()), JSON.stringify({ attr: null, bg: DARK }), 'system follows the dark scheme again');
+    await page.waitForFunction(async () => (await chrome.storage.local.get('prefs')).prefs?.theme === 'system');
+    await page.emulateMedia({ colorScheme: null });
+  });
+
+  if (SHOTS_DIR) {
+    // README screenshots, in the dark and the light theme. Waits let the 150ms transitions settle.
+    mkdirSync(SHOTS_DIR, { recursive: true });
+    const shot = async (name) => {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(SHOTS_DIR, `${name}.png`) });
+    };
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const scheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open('?tab=files');
+      await chooseFromPicker('Base', 'develop');
+      await chooseFromPicker('Compare', 'feature');
+      await waitLoaded();
+      await page.locator('.diff-table').first().waitFor();
+      await shot(`files-${scheme}`);
+      if (scheme === 'dark') {
+        await page.getByRole('button', { name: 'Split', exact: true }).click();
+        await page.locator('.diff-split').first().waitFor();
+        await shot('split-dark');
+        await page.getByRole('button', { name: 'Unified', exact: true }).click();
+        await picker('Base').click();
+        await shot('picker-dark');
+        await page.keyboard.press('Escape');
+        await page.getByRole('tab', { name: /^Commits/ }).click();
+        await page.locator('.commit-row').first().waitFor();
+        await page.mouse.move(640, 700);
+        await shot('commits-dark');
+        await page.goto(REVIEW.replace('review.html', 'options.html'));
+        await page.locator('.options-list li').first().waitFor();
+        await page.locator('.options-row code').first().waitFor();
+        await shot('options-dark');
+      }
+    }
+    await page.emulateMedia({ colorScheme: null });
+    console.log(`Screenshots: ${SHOTS_DIR}`);
+  }
 
   expect(errors.length === 0, `uncaught page errors: ${errors.join(' | ')}`);
 

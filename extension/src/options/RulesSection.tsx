@@ -3,6 +3,8 @@ import type { Repo } from '../../../shared/types';
 import { setRepoRules } from '../lib/ruleStore';
 import { countMatches, DEFAULT_GLOBAL_RULES } from '../lib/rules';
 import { storage } from '../lib/storage';
+import { Icon } from '../ui/Icon';
+import { onTabListKeyDown } from '../ui/tabs';
 import { errorMessage } from './errorMessage';
 import { RuleList } from './RuleList';
 import { useCurrentFiles } from './useCurrentFiles';
@@ -51,21 +53,25 @@ export function RulesSection({ repos }: { repos: Repo[] }) {
 
   return (
     <section className="options-section">
-      <h2>Skip rules</h2>
-      <p className="muted">
-        Files matching a rule are collapsed and left out of Viewed progress. Patterns work like .gitignore
-        lines, e.g. <code>dist/</code>, <code>**/*.min.js</code> or <code>migrations/**</code>.
-        Global rules apply to every repo.
-      </p>
-      <div className="options-tabs" role="tablist" aria-label="Rule scope">
+      <div className="options-section-header">
+        <h2><Icon name="skip" />Skip rules</h2>
+        <p className="muted">
+          Files matching a rule are collapsed and left out of Viewed progress. Patterns work like .gitignore
+          lines, e.g. <code>dist/</code>, <code>**/*.min.js</code> or <code>migrations/**</code>.
+          Global rules apply to every repo.
+        </p>
+      </div>
+      <div className="options-section-body">
+      <div className="options-tabs" role="tablist" aria-label="Rule scope" onKeyDown={onTabListKeyDown}>
         <button
           type="button" role="tab" className="options-tab" aria-selected={repoId === null}
-          onClick={() => setScope(GLOBAL)}
+          tabIndex={repoId === null ? 0 : -1} onClick={() => setScope(GLOBAL)}
         >Global</button>
         {repos.map((repo) => (
           <button
             key={repo.id} type="button" role="tab" className="options-tab" title={repo.path}
-            aria-selected={repoId === repo.id} onClick={() => setScope(repo.id)}
+            aria-selected={repoId === repo.id} tabIndex={repoId === repo.id ? 0 : -1}
+            onClick={() => setScope(repo.id)}
           >{repo.displayName}</button>
         ))}
       </div>
@@ -85,6 +91,7 @@ export function RulesSection({ repos }: { repos: Repo[] }) {
         </p>
       )}
       {restoreError && <p role="alert" className="notice notice-error">{restoreError}</p>}
+      </div>
     </section>
   );
 }

@@ -83,9 +83,9 @@ describe('FileTree', () => {
     const nodes: TreeNode[] = buildTree(files);
     render(<FileTree nodes={nodes} stateFor={stateFor} activePath={null} onSelect={() => {}} />);
     const row = (name: string) => screen.getByText(name).closest('[data-path]') as HTMLElement;
-    expect(within(row('users.py')).getByLabelText('unreviewed').textContent).toBe('●');
-    expect(within(row('auth.py')).getByLabelText('viewed').textContent).toBe('✓');
-    expect(within(row('package-lock.json')).getByLabelText('skipped').textContent).toBe('🚫');
+    expect(within(row('users.py')).getByLabelText('unreviewed').querySelector('svg')).toBeTruthy();
+    expect(within(row('auth.py')).getByLabelText('viewed').querySelector('svg')).toBeTruthy();
+    expect(within(row('package-lock.json')).getByLabelText('skipped').querySelector('svg')).toBeTruthy();
     expect(row('package-lock.json').getAttribute('data-skipped')).toBe('true');
   });
 

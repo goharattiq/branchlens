@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Commit } from '../../../shared/types';
 import type { Selection } from '../lib/commitSelection';
 import { relativeTime } from '../lib/time';
+import { Icon } from '../ui/Icon';
 
 export interface CommitsTabProps {
   /** Newest first. */
@@ -66,12 +67,13 @@ function CommitRow({ commit, selected, onSelect }: {
             aria-label={open ? 'Hide full message' : 'Show full message'}
             onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
           >
-            …
+            <Icon name="kebab" size={12} />
           </button>
         )}
       </div>
       <div className="commit-meta">
-        <span>{commit.authorName}</span>
+        <span className="avatar" aria-hidden="true">{commit.authorName.trim().charAt(0).toUpperCase() || '?'}</span>
+        <span className="commit-author">{commit.authorName}</span>
         <span>{relativeTime(commit.authorTime, Date.now())}</span>
         <ShaButton sha={commit.sha} />
       </div>
@@ -106,7 +108,7 @@ export function SelectionBanner({ selection, hint, onShowAll }: {
   return (
     <div className="selection-banner-wrap">
       <div className="selection-banner" role="status">
-        {text} · <button type="button" className="link-button" onClick={onShowAll}>Show all changes</button>
+        <Icon name="commit" className="selection-icon" />{text} · <button type="button" className="link-button" onClick={onShowAll}>Show all changes</button>
       </div>
       {hint && <p className="selection-hint">{hint}</p>}
     </div>

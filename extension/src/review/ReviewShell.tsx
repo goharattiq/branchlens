@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { RpcError } from '../lib/hostClient';
+import { Blankslate } from '../ui/Blankslate';
+import { Icon } from '../ui/Icon';
+import { CommitsSkeleton, FilesSkeleton } from '../ui/Skeleton';
 import { CommitsTab } from './CommitsTab';
 import { FilesPane } from './FilesPane';
 import { Header, type Progress } from './Header';
@@ -12,23 +15,35 @@ const NOTHING_TO_REVIEW = "Nothing to review — this branch has no commits that
 function ErrorView({ error, onRescan }: { error: RpcError; onRescan(): void }) {
   if (error.code === 'REPO_NOT_FOUND') {
     return (
-      <div className="screen">
-        <h2>Repo not found</h2>
+      <Blankslate
+        illustration="broken" title="Repo not found"
+        action={<button type="button" className="button primary" onClick={onRescan}><Icon name="sync" />Rescan</button>}
+      >
         <p>It may have been moved or deleted.</p>
-        <button type="button" className="button" onClick={onRescan}>Rescan</button>
-      </div>
+      </Blankslate>
     );
   }
   if (error.code === 'NO_MERGE_BASE') {
-    return <div className="screen"><p>These branches share no history.</p></div>;
+    return <Blankslate illustration="broken" title="Nothing to compare"><p>These branches share no history.</p></Blankslate>;
   }
   if (error.code === 'NOT_IN_ROOTS') {
-    return <div className="screen"><p>This repo is outside your project folders. Add its folder in Settings.</p></div>;
+    return (
+      <Blankslate
+        illustration="folder" title="Repo outside your project folders"
+        action={(
+          <button type="button" className="button" onClick={() => void chrome.runtime.openOptionsPage()}>
+            <Icon name="gear" />Open settings
+          </button>
+        )}
+      >
+        <p>This repo is outside your project folders. Add its folder in Settings.</p>
+      </Blankslate>
+    );
   }
   if (error.code === 'BAD_REF') {
-    return <div className="screen"><p>Branch not found — pick another branch.</p></div>;
+    return <Blankslate illustration="branches" title="Branch not found"><p>Branch not found — pick another branch.</p></Blankslate>;
   }
-  return <div className="screen"><p role="alert">{error.message}</p></div>;
+  return <Blankslate illustration="broken" title="Something went wrong"><p role="alert">{error.message}</p></Blankslate>;
 }
 
 export function ReviewShell() {
@@ -62,23 +77,35 @@ export function ReviewShell() {
     body = <ErrorView error={data.error} onRescan={() => void rescanFor(state.repo)} />;
   } else if (!state.repo) {
     body = data.discovering
-      ? <div className="screen"><p>Scanning for repositories…</p></div>
-      : (
-        <div className="screen">
-          <p>No git repositories found under your project folders.</p>
-          <button type="button" className="button" onClick={() => void data.rescan()}>Rescan</button>
+      ? (
+        <div className="screen blankslate" aria-busy="true">
+          <span className="spinner" aria-hidden="true" />
+          <p className="blankslate-body">Scanning for repositories…</p>
         </div>
+      )
+      : (
+        <Blankslate
+          illustration="folder" title="No repositories yet"
+          action={<button type="button" className="button primary" onClick={() => void data.rescan()}><Icon name="sync" />Rescan</button>}
+        >
+          <p>No git repositories found under your project folders.</p>
+        </Blankslate>
       );
   } else if (data.loading || !data.branches) {
-    body = <div className="screen"><p>Loading…</p></div>;
+    body = (
+      <div className="tab-body" aria-busy="true">
+        <p className="sr-only">Loading…</p>
+        {state.tab === 'commits' ? <div className="commits-tab"><CommitsSkeleton /></div> : <FilesSkeleton />}
+      </div>
+    );
   } else if (!state.base) {
-    body = <div className="screen"><p>Pick a base branch to compare against.</p></div>;
+    body = <Blankslate illustration="branches" title="Choose a base"><p>Pick a base branch to compare against.</p></Blankslate>;
   } else if (state.base === state.compare || (data.summary && data.summary.commits.length === 0)) {
-    body = <div className="screen"><p>{NOTHING_TO_REVIEW}</p></div>;
+    body = <Blankslate illustration="caughtUp" title="All caught up"><p>{NOTHING_TO_REVIEW}</p></Blankslate>;
   } else {
     const s = data.summary;
     body = (
-      <div className="tab-body" data-testid="tab-body" data-tab={state.tab}>
+      <div className="tab-body" data-testid="tab-body" data-tab={state.tab} role="tabpanel" aria-label={state.tab === 'commits' ? 'Commits' : 'Files changed'}>
         {state.tab === 'commits' && s && (
           <CommitsTab
             commits={s.commits} selection={commitView.selection} hint={commitView.hint}

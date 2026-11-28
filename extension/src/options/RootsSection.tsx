@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { hostClient } from '../lib/hostClient';
+import { Icon } from '../ui/Icon';
 import { errorMessage } from './errorMessage';
 
 interface Props {
@@ -57,17 +58,21 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
   const message = error ?? scanError;
   return (
     <section className="options-section">
-      <h2>Project folders</h2>
-      <p className="muted">Every git repo inside these folders is found automatically (up to 4 levels deep).</p>
+      <div className="options-section-header">
+        <h2><Icon name="folder" />Project folders</h2>
+        <p className="muted">Every git repo inside these folders is found automatically (up to 4 levels deep).</p>
+      </div>
+      <div className="options-section-body">
       {roots === null && <p className="muted">Loading…</p>}
       {roots?.length === 0 && <p className="muted">No folders yet. Add the folder that holds your projects.</p>}
       {roots && roots.length > 0 && (
         <ul className="options-list">
           {roots.map((root) => (
             <li key={root} className="options-row">
+              <Icon name="folder" className="muted" />
               <code className="options-grow">{root}</code>
               <button
-                type="button" className="button" aria-label={`Remove ${root}`} disabled={busy}
+                type="button" className="button button-danger" aria-label={`Remove ${root}`} disabled={busy}
                 onClick={() => void change('removeRoot', root)}
               >Remove</button>
             </li>
@@ -81,10 +86,11 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
         />
         <button type="submit" className="button primary" disabled={busy || !path.trim()}>Add</button>
         <button type="button" className="button" disabled={busy || scanning} onClick={() => void rescan()}>
-          {scanning ? 'Scanning…' : 'Rescan'}
+          <Icon name="sync" className={scanning ? 'is-busy' : undefined} />{scanning ? 'Scanning…' : 'Rescan'}
         </button>
       </form>
       {message && <p role="alert" className="notice notice-error">{message}</p>}
+      </div>
     </section>
   );
 }

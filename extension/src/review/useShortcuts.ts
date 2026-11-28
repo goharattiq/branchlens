@@ -4,6 +4,7 @@ export interface ShortcutHandlers {
   next(): void;
   prev(): void;
   toggleViewed(): void;
+  toggleExpanded(): void;
   focusFilter(): void;
   showHelp(): void;
 }
@@ -22,7 +23,7 @@ function isTypingTarget(el: Element | null): boolean {
 }
 
 /**
- * Binds j, k, v, / and ? on the document. Ignored while the user is typing (input, textarea, select,
+ * Binds j, k, v, e, / and ? on the document. Ignored while the user is typing (input, textarea, select,
  * contenteditable), when another handler already handled the event, and when ctrl, meta or alt is
  * held; shift is accepted only for `?`.
  */
@@ -40,6 +41,7 @@ export function useShortcuts(handlers: ShortcutHandlers): void {
         case 'j': h.next(); break;
         case 'k': h.prev(); break;
         case 'v': h.toggleViewed(); break;
+        case 'e': h.toggleExpanded(); break;
         case '/': event.preventDefault(); h.focusFilter(); break;
         case '?': h.showHelp(); break;
         default: return;

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FileChange, FileStatus } from '../../../shared/types';
+import { fileIcon, Icon, type IconName } from '../ui/Icon';
 
 export interface TreeNode {
   name: string;
@@ -76,7 +77,7 @@ export function renameLabel(file: FileChange): string {
     : `${old} → ${file.path}`;
 }
 
-const ICON: Record<TreeFileState, string> = { unreviewed: '●', viewed: '✓', skipped: '🚫' };
+const ICON: Record<TreeFileState, IconName> = { unreviewed: 'dot', viewed: 'check', skipped: 'skip' };
 const STATUS_LABEL: Record<FileStatus, string> = {
   A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'copied', T: 'type changed',
 };
@@ -107,7 +108,8 @@ function Nodes({ nodes, depth, collapsed, toggle, ...rest }: FileTreeProps & {
                 type="button" className="tree-row tree-dir" style={indent}
                 onClick={() => toggle(node.path)}
               >
-                <span className="tree-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} className="tree-chevron" />
+                <Icon name="folder" className="tree-folder" />
                 <span className="tree-name">{node.name}</span>
               </button>
               {open && (
@@ -133,9 +135,18 @@ function Nodes({ nodes, depth, collapsed, toggle, ...rest }: FileTreeProps & {
               title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
               onClick={() => rest.onSelect(file.path)}
             >
-              <span className={`tree-kind kind-${file.status}`} title={STATUS_LABEL[file.status]}>{file.status}</span>
+              <span className={`tree-kind kind-${file.status}`} title={STATUS_LABEL[file.status]}>
+                <Icon name={fileIcon(file.path)} />
+                <span className="sr-only">{STATUS_LABEL[file.status]}</span>
+              </span>
               <span className="tree-name">{renameLabel(file)}</span>
-              <span className={`tree-icon icon-${state}`} role="img" aria-label={state}>{ICON[state]}</span>
+              {file.additions !== null && file.deletions !== null && (
+                <span className="tree-counts">
+                  <span className="count-add">+{file.additions}</span>
+                  <span className="count-del">−{file.deletions}</span>
+                </span>
+              )}
+              <span className={`tree-icon icon-${state}`} role="img" aria-label={state}><Icon name={ICON[state]} size={14} /></span>
             </button>
             {rest.renderActions?.(file)}
           </li>

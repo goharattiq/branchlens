@@ -2,6 +2,9 @@ import { useEffect, useMemo } from 'react';
 import type { CompareSummary, FileChange } from '../../../shared/types';
 import { selectionKey } from '../lib/commitSelection';
 import { publishCurrentFiles } from '../lib/currentFiles';
+import { Blankslate } from '../ui/Blankslate';
+import { Icon } from '../ui/Icon';
+import { FilesSkeleton } from '../ui/Skeleton';
 import { FilesTab } from './FilesTab';
 import type { Progress } from './Header';
 import { SelectionBanner } from './CommitsTab';
@@ -44,21 +47,23 @@ export function FilesPane({ summary, repoId, base, compare, view, onProgress }: 
 
   const banner = <SelectionBanner selection={selection} hint={view.hint} onShowAll={view.showAll} />;
   if (data.status === 'loading') {
-    return <div className="commit-view">{banner}<div className="screen"><p>Loading…</p></div></div>;
+    return <div className="commit-view">{banner}<FilesSkeleton label="Loading…" /></div>;
   }
   if (data.status === 'error') {
     return (
       <div className="commit-view">
         {banner}
-        <div className="screen">
+        <Blankslate
+          illustration="broken"
+          action={<button type="button" className="button" onClick={view.retry}><Icon name="sync" />Retry</button>}
+        >
           <p role="alert">Couldn't load changes: {data.message}</p>
-          <button type="button" className="button" onClick={view.retry}>Retry</button>
-        </div>
+        </Blankslate>
       </div>
     );
   }
   if (selection.kind === 'merge' && data.files.length === 0) {
-    return <div className="commit-view">{banner}<div className="screen"><p>{CLEAN_MERGE}</p></div></div>;
+    return <div className="commit-view">{banner}<Blankslate illustration="caughtUp"><p>{CLEAN_MERGE}</p></Blankslate></div>;
   }
   const source = selection.kind === 'merge' ? { kind: 'merge' as const, commit: selection.sha } : undefined;
   return (
