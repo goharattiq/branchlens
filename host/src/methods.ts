@@ -327,7 +327,8 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const sha = await r.ref(rev);
       const size = Number((await r.git(['cat-file', '-s', `${sha}:${path}`])).stdout.toString('utf8').trim());
       if (size > TOO_LARGE_BYTES) throw new HostError('GIT_FAILED', `File is too large to display (${size} bytes): ${path}`);
-      const out = await r.git(['show', ...DIFF_FLAGS, `${sha}:${path}`]);
+      // cat-file, not show: show runs revision parsing, which reads `a..b` inside the path as a range.
+      const out = await r.git(['cat-file', 'blob', `${sha}:${path}`]);
       if (out.stdout.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { binary: true };
       return { text: out.stdout.toString('utf8') };
     },
@@ -363,7 +364,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       if (path !== undefined) {
         const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, path]);
         const d = await diffText(key, async () => {
-          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', ...DIFF_FLAGS, sha, '--', path]);
+          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', '-M', ...DIFF_FLAGS, sha, '--', path]);
           return out.stdout;
         });
         return diffResult(d, allowLarge, chunk);

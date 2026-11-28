@@ -67,6 +67,8 @@ beforeAll(async () => {
   c1 = commit('c1');
   write('a.txt', 'x\nc2\n');
   write(SPACE_FILE, 'spaced\n');
+  write('a', 'plain\n'); // with 'a..develop' below: `<sha>:a..develop` parses as a range in `git show`
+  write('a..develop', 'DOTDOT\n');
   c2 = commit('c2');
 
   // big diff material on its own branch
@@ -270,6 +272,10 @@ describe('fileContent', () => {
   it('returns text for text files and binary:true for binary files', async () => {
     expect(await h.fileContent({ repo: repoId, rev: 'develop', path: 'text.txt' })).toEqual({ text: 'hello\n' });
     expect(await h.fileContent({ repo: repoId, rev: 'develop', path: 'bin.dat' })).toEqual({ binary: true });
+  });
+  it('reads paths containing ".." literally instead of parsing them as a range', async () => {
+    expect(await h.fileContent({ repo: repoId, rev: c2, path: 'a..develop' })).toEqual({ text: 'DOTDOT\n' });
+    expect(await h.fileContent({ repo: repoId, rev: c2, path: 'a' })).toEqual({ text: 'plain\n' });
   });
   it('fails for a missing file and rejects bad revs', async () => {
     expect(await code(h.fileContent({ repo: repoId, rev: 'develop', path: 'missing.txt' }))).toBe('GIT_FAILED');
