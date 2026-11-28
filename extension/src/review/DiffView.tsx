@@ -78,6 +78,7 @@ type View =
   | { kind: 'gate' }
   | { kind: 'loading'; large: boolean }
   | { kind: 'tooLarge' }
+  | { kind: 'combined' }
   | { kind: 'error'; message: string; large: boolean }
   | { kind: 'ready'; parsed: Parsed };
 
@@ -121,6 +122,8 @@ function DiffViewInner(p: DiffViewProps) {
       (text) => {
         if (!live) return;
         if (text === null) { setView({ kind: 'tooLarge' }); return; }
+        // git older than 2.36 falls back to a combined diff (`@@@` hunk headers) for merges; it is not a unified diff.
+        if (p.source && /^@@@ /m.test(text)) { setView({ kind: 'combined' }); return; }
         const parsed = parseUnifiedDiff(text);
         diffCache.set(key, parsed);
         setView({ kind: 'ready', parsed });
@@ -190,6 +193,8 @@ function DiffViewInner(p: DiffViewProps) {
           </button>
         </div>
       );
+    case 'combined':
+      return <div className="diff-note">Combined diff not supported on this git version</div>;
     case 'loading':
       return <div className="diff-note" aria-busy="true">Loading diff…</div>;
     case 'error':

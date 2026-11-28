@@ -218,6 +218,22 @@ describe('DiffView: large, binary, errors', () => {
     expect(calls('fileDiff')).toHaveLength(0);
     expect(calls('mergeCommitDiff')[0][1]).toEqual({ repo: REPO, commit: 'abc123', path: 'f.py' });
   });
+
+  it('says a combined diff (old git --cc fallback) is not supported instead of mis-rendering it', async () => {
+    const combined = 'diff --cc f.py\n--- a/f.py\n+++ b/f.py\n@@@ -1,2 -1,2 +1,2 @@@\n  a\n- b\n++c\n';
+    setup({ mergeCommitDiff: () => ({ kind: 'diff', text: combined, nextChunk: null }) });
+    renderView({ source: { kind: 'merge', commit: 'abc123' } });
+    expect(await screen.findByText('Combined diff not supported on this git version')).toBeTruthy();
+    expect(screen.queryByText(/@@@/)).toBeNull();
+  });
+
+  it('does not treat a normal diff line that merely contains @@@ as combined', async () => {
+    const text = '@@ -1,2 +1,2 @@\n a\n-b\n+@@@ c\n';
+    setup({ mergeCommitDiff: () => ({ kind: 'diff', text, nextChunk: null }) });
+    renderView({ source: { kind: 'merge', commit: 'abc123' } });
+    await screen.findByText('@@ -1,2 +1,2 @@');
+    expect(screen.queryByText('Combined diff not supported on this git version')).toBeNull();
+  });
 });
 
 describe('DiffView: expand context', () => {

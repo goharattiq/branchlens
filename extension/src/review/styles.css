@@ -323,3 +323,32 @@ code {
 .hljs-strong { font-weight: 700; }
 .hljs-addition { color: var(--hl-addition); }
 .hljs-deletion { color: var(--hl-deletion); }
+
+/* Commits tab */
+.commits-tab { max-width: 960px; }
+.commit-hint { margin-bottom: 12px; }
+.commit-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); }
+.commit-row { padding: 8px 12px; border-top: 1px solid var(--border); cursor: pointer; user-select: none; }
+.commit-row:first-child { border-top: 0; }
+.commit-row:hover { background: var(--bg-hover); }
+.commit-row[aria-selected="true"] { background: var(--bg-hover); box-shadow: inset 3px 0 0 var(--accent); }
+.commit-row[data-merge="true"] { color: var(--fg-muted); background: var(--bg-subtle); }
+.commit-row[data-merge="true"] .commit-subject { color: var(--fg-muted); font-weight: 400; }
+.commit-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.commit-subject {
+  font: inherit; font-weight: 600; text-align: left; color: var(--fg); background: transparent; border: 0;
+  padding: 0; cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.commit-more, .commit-sha, .link-button {
+  font: inherit; color: var(--accent); background: transparent; border: 0; padding: 0 4px; cursor: pointer;
+}
+.commit-more { color: var(--fg-muted); border: 1px solid var(--border); border-radius: var(--radius); line-height: 1; }
+.commit-sha { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.link-button { padding: 0; text-decoration: underline; }
+.commit-meta { display: flex; gap: 12px; align-items: center; margin-top: 2px; color: var(--fg-muted); font-size: 12px; }
+.commit-body { margin: 6px 0 0; white-space: pre-wrap; font: inherit; font-size: 13px; color: var(--fg-muted); user-select: text; }
+.selection-banner-wrap { padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); }
+.selection-banner { font-size: 14px; }
+.selection-hint { margin: 4px 0 0; color: var(--fg-muted); font-size: 13px; }
+.tab-body:has(.commit-view) { padding: 0; }
+.commit-view .screen { margin: 32px auto; }

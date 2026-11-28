@@ -14,6 +14,8 @@ export interface DiffCardProps {
   /** Pattern of the skip rule that matched, or null. */
   skippedBy: string | null;
   viewedState: ViewedState;
+  /** No branch-level state to show or edit for this file (commit views): render no Viewed checkbox. */
+  hideViewed?: boolean;
   onToggleViewed(): void;
   expanded: boolean;
   onToggleExpanded(): void;
@@ -69,10 +71,12 @@ export function DiffCard(p: DiffCardProps) {
         </button>
         {p.viewedState === 'changedSinceViewed' && <span className="card-tag">changed since viewed</span>}
         <span className="diff-card-stats">{binary ? 'Binary' : `+${file.additions} −${file.deletions}`}</span>
-        <label className="diff-card-viewed">
-          <input type="checkbox" checked={p.viewedState === 'viewed'} onChange={p.onToggleViewed} />
-          Viewed
-        </label>
+        {!p.hideViewed && (
+          <label className="diff-card-viewed">
+            <input type="checkbox" checked={p.viewedState === 'viewed'} onChange={p.onToggleViewed} />
+            Viewed
+          </label>
+        )}
       </header>
       {skipped && <div className="diff-card-note">Skipped by rule {p.skippedBy}</div>}
       {p.saveError && <div className="diff-card-note diff-card-error" role="alert">{p.saveError}</div>}

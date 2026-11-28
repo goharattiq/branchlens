@@ -17,13 +17,18 @@ export interface FilesTabProps {
   compare: string;
   /** Set when the cards show a merge commit's own changes; passed to every card. */
   source?: { kind: 'merge'; commit: string };
+  /**
+   * The blob the Viewed state of a file is tracked against; null when the file has no branch-level
+   * state (its Viewed checkbox is hidden). Defaults to the file's own `newBlob`.
+   */
+  viewedBlobFor?(file: FileChange): string | null;
   onActiveFileChange?(path: string): void;
   /** Called whenever the viewed / skipped state or the file list changes. */
   onProgress?(p: Progress): void;
 }
 
 export function FilesTab(props: FilesTabProps) {
-  const { files, from, to, repoId, base, compare, source, onActiveFileChange, onProgress } = props;
+  const { files, from, to, repoId, base, compare, source, viewedBlobFor, onActiveFileChange, onProgress } = props;
   const [query, setQuery] = useState('');
   const [viewed, setViewed] = useState<Record<string, string>>({});
   const [rulesGlobal, setRulesGlobal] = useState<string[] | null>(null);
@@ -65,9 +70,13 @@ export function FilesTab(props: FilesTabProps) {
   const rules = useMemo(() => effectiveRules(rulesGlobal, rulesRepo[repoId]), [rulesGlobal, rulesRepo, repoId]);
   const skipRule = useCallback((f: FileChange) => matchSkip(f, rules), [rules]);
   const keyOf = useCallback((f: FileChange) => viewedKey(repoId, base, compare, f.path), [repoId, base, compare]);
+  const blobOf = useCallback((f: FileChange) => (viewedBlobFor ? viewedBlobFor(f) : f.newBlob), [viewedBlobFor]);
   const viewedOf = useCallback(
-    (f: FileChange): ViewedState => viewedStateFor(viewed, keyOf(f), f.newBlob),
-    [viewed, keyOf],
+    (f: FileChange): ViewedState => {
+      const blob = blobOf(f);
+      return blob === null ? 'unviewed' : viewedStateFor(viewed, keyOf(f), blob);
+    },
+    [viewed, keyOf, blobOf],
   );
 
   const prog = useMemo(
@@ -108,6 +117,8 @@ export function FilesTab(props: FilesTabProps) {
   };
 
   const toggleViewed = (f: FileChange) => {
+    const blob = blobOf(f);
+    if (blob === null) return;
     const key = keyOf(f);
     const nowViewed = viewedOf(f) !== 'viewed';
     const had = Object.prototype.hasOwnProperty.call(viewed, key);
@@ -115,13 +126,13 @@ export function FilesTab(props: FilesTabProps) {
     setSaveErrors(({ [f.path]: _cleared, ...rest }) => rest);
     setOverride(({ [f.path]: _dropped, ...rest }) => rest);
     // Optimistic: the card collapses/expands through the default for its new viewed state.
-    setViewed((v) => (nowViewed ? markViewed(v, key, f.newBlob) : unmarkViewed(v, key)));
+    setViewed((v) => (nowViewed ? markViewed(v, key, blob) : unmarkViewed(v, key)));
     // Read-modify-write so a stale in-memory copy never clobbers marks written by other tabs.
     // Failures are handled inside, so one failed write can never break the chain for later ones.
     writes.current = writes.current.then(async () => {
       try {
         const store = await storage.get('viewed');
-        await storage.set('viewed', nowViewed ? markViewed(store, key, f.newBlob) : unmarkViewed(store, key));
+        await storage.set('viewed', nowViewed ? markViewed(store, key, blob) : unmarkViewed(store, key));
       } catch {
         setViewed((v) => (had ? markViewed(v, key, prev) : unmarkViewed(v, key)));
         setSaveErrors((e) => ({ ...e, [f.path]: true }));
@@ -187,6 +198,7 @@ export function FilesTab(props: FilesTabProps) {
             file={f} from={from} to={to} repoId={repoId} mode={mode} source={source}
             skippedBy={skipRule(f)?.pattern ?? null}
             viewedState={viewedOf(f)}
+            hideViewed={blobOf(f) === null}
             onToggleViewed={() => toggleViewed(f)}
             expanded={isExpanded(f)}
             onToggleExpanded={() =>

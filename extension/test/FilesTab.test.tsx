@@ -453,3 +453,26 @@ describe('FilesTab: expansion follows derived state', () => {
     expect(body('src/api/users.py')).toBeNull();
   });
 });
+
+describe('FilesTab: viewedBlobFor', () => {
+  const KEY = viewedKey(REPO, 'main', 'feat', 'src/api/users.py');
+
+  it('tracks viewed state against the given blob and writes it when ticking', async () => {
+    const user = userEvent.setup();
+    installChrome({ viewed: { [KEY]: 'e'.repeat(40) } });
+    renderTab({ viewedBlobFor: (f) => (f.path === 'src/api/users.py' ? 'e'.repeat(40) : null) });
+    await screen.findByTestId('card-src/api/users.py');
+    expect(checkbox('src/api/users.py').checked).toBe(true);
+    await user.click(checkbox('src/api/users.py'));
+    await waitFor(() => expect(data.viewed).toEqual({}));
+    await user.click(checkbox('src/api/users.py'));
+    await waitFor(() => expect((data.viewed as Record<string, string>)[KEY]).toBe('e'.repeat(40)));
+  });
+
+  it('hides the Viewed checkbox for files without a blob', async () => {
+    renderTab({ viewedBlobFor: (f) => (f.path === 'src/api/users.py' ? 'e'.repeat(40) : null) });
+    await screen.findByTestId('card-src/api/auth.py');
+    expect(within(card('src/api/auth.py')).queryByRole('checkbox')).toBeNull();
+    expect(within(card('src/api/users.py')).getByRole('checkbox', { name: 'Viewed' })).toBeTruthy();
+  });
+});
