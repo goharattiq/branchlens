@@ -10,6 +10,7 @@ vi.mock('../src/lib/hostClient', async (importOriginal) => {
 });
 
 import { suggestRule } from '../src/review/FileMenu';
+import { countMatches, effectiveRules, isValidPattern, matchSkip } from '../src/lib/rules';
 import { FilesTab } from '../src/review/FilesTab';
 
 const file = (path: string): FileChange => ({
@@ -70,6 +71,31 @@ describe('suggestRule', () => {
     expect(suggestRule('src/gen/api.py')).toBe('src/gen/api.py');
     expect(suggestRule('a/b.min.css')).toBe('a/b.min.css');
     expect(suggestRule('lib/min.js')).toBe('lib/min.js');
+  });
+
+  it('only treats the compound extension as a suffix', () => {
+    expect(suggestRule('a.d.ts.map')).toBe('a.d.ts.map');
+    expect(suggestRule('x.lock')).toBe('**/*.lock');
+  });
+
+  it.each(['app/[id]/page.tsx', 'docs/what?.md', '#notes.txt', '!important.txt', 'a/b*c\\d.txt', 'src/gen/api.py'])(
+    'suggests a valid rule that matches exactly %j',
+    (path) => {
+      const rule = suggestRule(path);
+      expect(isValidPattern(rule)).toBe(true);
+      const f = file(path);
+      expect(matchSkip(f, effectiveRules([rule], undefined))?.pattern).toBe(rule);
+      expect(countMatches(rule, [f, file('other/file.txt')])).toBe(1);
+    },
+  );
+
+  it('leaves ? unescaped, because `ignore` cannot match a literal ? through an escape', () => {
+    expect(suggestRule('docs/what?.md')).toBe('docs/what?.md');
+  });
+
+  it('does not let an escaped path match its look-alikes', () => {
+    expect(countMatches(suggestRule('app/[id]/page.tsx'), [file('app/i/page.tsx'), file('app/d/page.tsx')])).toBe(0);
+    expect(countMatches(suggestRule('a/b*c.txt'), [file('a/bXc.txt'), file('a/bc.txt')])).toBe(0);
   });
 });
 

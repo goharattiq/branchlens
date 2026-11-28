@@ -7,7 +7,16 @@ const COMPOUND_EXTENSIONS = ['.min.js', '.d.ts', '.lock'];
 /** Compound extensions (see above) become a recursive extension rule; anything else is skipped by exact path. */
 export function suggestRule(path: string): string {
   const ext = COMPOUND_EXTENSIONS.find((e) => path.endsWith(e));
-  return ext ? `**/*${ext}` : path;
+  return ext ? `**/*${ext}` : escapeGitignore(path);
+}
+
+/**
+ * Makes a literal path a gitignore pattern: escapes `[`, `]`, `*`, `\`, and a leading `#` or `!`.
+ * `?` is deliberately left alone: the `ignore` package cannot match a literal `?` through `\?` (or `[?]`),
+ * so an escaped one would never match the file. Unescaped, it matches the file itself (and look-alikes).
+ */
+function escapeGitignore(path: string): string {
+  return path.replace(/[[\]*\\]/g, '\\$&').replace(/^[#!]/, '\\$&');
 }
 
 type Stage = 'closed' | 'menu' | 'edit';
