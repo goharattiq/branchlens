@@ -22,6 +22,12 @@ function ErrorView({ error, onRescan }: { error: RpcError; onRescan(): void }) {
   if (error.code === 'NO_MERGE_BASE') {
     return <div className="screen"><p>These branches share no history.</p></div>;
   }
+  if (error.code === 'NOT_IN_ROOTS') {
+    return <div className="screen"><p>This repo is outside your project folders. Add its folder in Settings.</p></div>;
+  }
+  if (error.code === 'BAD_REF') {
+    return <div className="screen"><p>Branch not found — pick another branch.</p></div>;
+  }
   return <div className="screen"><p role="alert">{error.message}</p></div>;
 }
 
@@ -43,9 +49,17 @@ export function ReviewShell() {
 
   const recent = (state.repo && sel.repoState?.[state.repo]?.recentBranches) || [];
 
+  // After a rescan, a repo that is no longer found is dropped so the page falls back to another one.
+  const rescanFor = async (stale: string | undefined) => {
+    const found = await data.rescan();
+    if (stale && found && !found.some((r) => r.id === stale)) {
+      sel.setState((s) => (s.repo === stale ? { tab: s.tab } : s));
+    }
+  };
+
   let body: React.ReactNode;
   if (data.error) {
-    body = <ErrorView error={data.error} onRescan={() => void data.rescan()} />;
+    body = <ErrorView error={data.error} onRescan={() => void rescanFor(state.repo)} />;
   } else if (!state.repo) {
     body = data.discovering
       ? <div className="screen"><p>Scanning for repositories…</p></div>

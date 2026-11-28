@@ -440,6 +440,35 @@ describe('App: edge states and errors', () => {
     await waitFor(() => expect(calls('discoverRepos').length).toBe(before + 1));
   });
 
+  it('REPO_NOT_FOUND: Rescan drops the stale repo when it is gone, and the page recovers', async () => {
+    handlers.listBranches = ({ repo }) => {
+      if (repo === repoA.id) throw new RpcError('REPO_NOT_FOUND', 'gone');
+      return branchesB;
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByText('Repo not found')).toBeTruthy();
+    await waitFor(() => expect(calls('discoverRepos').length).toBeGreaterThanOrEqual(1));
+    handlers.discoverRepos = () => [repoB];
+    await user.click(screen.getByRole('button', { name: 'Rescan' }));
+    expect(await screen.findByText(SUMMARY)).toBeTruthy();
+    expect(screen.queryByText('Repo not found')).toBeNull();
+    expect(pickerButton('Repo').textContent).toContain('beta');
+    expect(new URLSearchParams(location.search).get('repo')).toBe(repoB.id);
+  });
+
+  it('explains a repo outside the project folders', async () => {
+    handlers.listBranches = () => { throw new RpcError('NOT_IN_ROOTS', 'Repository is outside the configured roots: /x'); };
+    render(<App />);
+    expect(await screen.findByText('This repo is outside your project folders. Add its folder in Settings.')).toBeTruthy();
+  });
+
+  it('explains a branch that no longer exists', async () => {
+    handlers.compareSummary = () => { throw new RpcError('BAD_REF', 'Unknown or invalid ref: gone'); };
+    render(<App />);
+    expect(await screen.findByText('Branch not found — pick another branch.')).toBeTruthy();
+  });
+
   it('shows other host errors verbatim', async () => {
     handlers.compareSummary = () => { throw new RpcError('GIT_FAILED', 'fatal: bad object'); };
     render(<App />);

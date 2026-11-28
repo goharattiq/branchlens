@@ -34,8 +34,8 @@ export interface ReviewData {
   refresh(): void;
   /** `git fetch --prune`, then reload (also after a failure). A failure lands in `fetchError` and does not disturb the review. */
   fetchRemote(): Promise<void>;
-  /** Rediscover repos under the project folders, then reload. */
-  rescan(): Promise<void>;
+  /** Rediscover repos under the project folders, then reload. Resolves to the repos found (null if the scan failed). */
+  rescan(): Promise<Repo[] | null>;
 }
 
 export function useReviewData(state: UrlState): ReviewData {
@@ -69,15 +69,17 @@ export function useReviewData(state: UrlState): ReviewData {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [refresh]);
 
-  const discover = useCallback(async () => {
+  const discover = useCallback(async (): Promise<Repo[] | null> => {
     setDiscovering(true);
     try {
       const repos = await hostClient.call<Repo[]>('discoverRepos');
       setAllRepos(repos);
       setDiscoverError(null);
       await storage.set('repoCache', { repos, scannedAt: Date.now() });
+      return repos;
     } catch (e) {
       setDiscoverError(toRpcError(e));
+      return null;
     } finally {
       setDiscovering(false);
     }
@@ -153,8 +155,9 @@ export function useReviewData(state: UrlState): ReviewData {
   }, [repo, refresh]);
 
   const rescan = useCallback(async () => {
-    await discover();
+    const found = await discover();
     refresh();
+    return found;
   }, [discover, refresh]);
 
   const branches = repo ? forKey(branchesRes, repo) : null;
