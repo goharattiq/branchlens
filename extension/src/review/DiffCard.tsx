@@ -12,6 +12,8 @@ export interface DiffCardProps {
   expanded: boolean;
   onToggleExpanded(): void;
   registerRef(el: HTMLElement | null): void;
+  /** Inline error from the last failed Viewed write. */
+  saveError?: string | null;
 }
 
 export function fileTitle(file: FileChange): string {
@@ -47,6 +49,7 @@ export function DiffCard(p: DiffCardProps) {
         </label>
       </header>
       {skipped && <div className="diff-card-note">Skipped by rule {p.skippedBy}</div>}
+      {p.saveError && <div className="diff-card-note diff-card-error" role="alert">{p.saveError}</div>}
       {p.expanded && (
         <div className="diff-body" data-testid={`diff-body-${file.path}`}>Diff loads here</div>
       )}

@@ -27,8 +27,13 @@ export function FilesTab(props: FilesTabProps) {
   const [rulesGlobal, setRulesGlobal] = useState<string[] | null>(null);
   const [rulesRepo, setRulesRepo] = useState<Record<string, string[]>>({});
   const [ready, setReady] = useState(false);
-  /** Explicit expand/collapse choices; absent = the default for the file's state. */
-  const [override, setOverride] = useState<Record<string, boolean>>({});
+  /**
+   * Manual header toggles only. Each remembers the file's derived state (viewed state + skip rule)
+   * at the time; it stops applying as soon as that state changes, so the default takes over again.
+   */
+  const [override, setOverride] = useState<Record<string, { expanded: boolean; sig: string }>>({});
+  /** Files whose last Viewed write failed. */
+  const [saveErrors, setSaveErrors] = useState<Record<string, true>>({});
   const [active, setActive] = useState<string | null>(null);
   const cards = useRef(new Map<string, HTMLElement>());
   const writes = useRef<Promise<unknown>>(Promise.resolve());
@@ -76,19 +81,32 @@ export function FilesTab(props: FilesTabProps) {
   const treeState = (f: FileChange): TreeFileState =>
     skipRule(f) ? 'skipped' : viewedOf(f) === 'viewed' ? 'viewed' : 'unreviewed';
 
-  const isExpanded = (f: FileChange) =>
-    override[f.path] ?? !(skipRule(f) !== null || viewedOf(f) === 'viewed');
+  const sigOf = (f: FileChange) => `${viewedOf(f)}|${skipRule(f) !== null}`;
+
+  const isExpanded = (f: FileChange) => {
+    const o = override[f.path];
+    if (o && o.sig === sigOf(f)) return o.expanded;
+    return !(skipRule(f) !== null || viewedOf(f) === 'viewed');
+  };
 
   const toggleViewed = (f: FileChange) => {
     const key = keyOf(f);
     const nowViewed = viewedOf(f) !== 'viewed';
-    setOverride((o) => ({ ...o, [f.path]: !nowViewed }));
+    const had = Object.prototype.hasOwnProperty.call(viewed, key);
+    const prev = viewed[key];
+    setSaveErrors(({ [f.path]: _cleared, ...rest }) => rest);
+    // Optimistic: the card collapses/expands through the default for its new viewed state.
+    setViewed((v) => (nowViewed ? markViewed(v, key, f.newBlob) : unmarkViewed(v, key)));
     // Read-modify-write so a stale in-memory copy never clobbers marks written by other tabs.
+    // Failures are handled inside, so one failed write can never break the chain for later ones.
     writes.current = writes.current.then(async () => {
-      const store = await storage.get('viewed');
-      const next = nowViewed ? markViewed(store, key, f.newBlob) : unmarkViewed(store, key);
-      await storage.set('viewed', next);
-      setViewed(next);
+      try {
+        const store = await storage.get('viewed');
+        await storage.set('viewed', nowViewed ? markViewed(store, key, f.newBlob) : unmarkViewed(store, key));
+      } catch {
+        setViewed((v) => (had ? markViewed(v, key, prev) : unmarkViewed(v, key)));
+        setSaveErrors((e) => ({ ...e, [f.path]: true }));
+      }
     });
   };
 
@@ -130,7 +148,9 @@ export function FilesTab(props: FilesTabProps) {
             viewedState={viewedOf(f)}
             onToggleViewed={() => toggleViewed(f)}
             expanded={isExpanded(f)}
-            onToggleExpanded={() => setOverride((o) => ({ ...o, [f.path]: !isExpanded(f) }))}
+            onToggleExpanded={() =>
+              setOverride((o) => ({ ...o, [f.path]: { expanded: !isExpanded(f), sig: sigOf(f) } }))}
+            saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
             registerRef={register(f.path)}
           />
         ))}

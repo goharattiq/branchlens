@@ -218,3 +218,4 @@ code {
 }
 .diff-card-note { padding: 6px 12px; color: var(--fg-muted); font-size: 13px; border-top: 1px solid var(--border); }
 .diff-body { padding: 12px; color: var(--fg-muted); }
+.diff-card-error { color: var(--danger-fg); background: var(--danger-bg); }

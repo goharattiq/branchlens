@@ -249,3 +249,101 @@ describe('FilesTab: cards', () => {
     await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ viewed: 0, total: 0 }));
   });
 });
+
+describe('FilesTab: failed viewed writes', () => {
+  it('rolls back, shows an inline error, and keeps later writes working', async () => {
+    const user = userEvent.setup();
+    const onProgress = vi.fn();
+    renderTab({ onProgress });
+    await screen.findByTestId('card-src/api/users.py');
+    const realSet = (globalThis as any).chrome.storage.local.set;
+    let fail = true;
+    (globalThis as any).chrome.storage.local.set = async (items: Record<string, unknown>) => {
+      if (fail) { fail = false; throw new Error('quota'); }
+      return realSet(items);
+    };
+    await user.click(checkbox('src/api/users.py'));
+    expect(await within(card('src/api/users.py')).findByRole('alert')).toBeTruthy();
+    expect(within(card('src/api/users.py')).getByText("Couldn't save viewed state")).toBeTruthy();
+    expect(checkbox('src/api/users.py').checked).toBe(false);
+    expect(body('src/api/users.py')).toBeTruthy();
+    expect(data.viewed).toBeUndefined();
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ viewed: 0, total: 2 }));
+
+    await user.click(checkbox('src/api/users.py'));
+    await waitFor(() => expect(Object.values(data.viewed as object)).toEqual(['a'.repeat(40)]));
+    expect(checkbox('src/api/users.py').checked).toBe(true);
+    expect(within(card('src/api/users.py')).queryByRole('alert')).toBeNull();
+    expect(body('src/api/users.py')).toBeNull();
+  });
+
+  it('survives a failing storage.get as well', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    const realGet = (globalThis as any).chrome.storage.local.get;
+    let fail = true;
+    (globalThis as any).chrome.storage.local.get = async (k: string) => {
+      if (fail) { fail = false; throw new Error('boom'); }
+      return realGet(k);
+    };
+    await user.click(checkbox('src/api/auth.py'));
+    expect(await within(card('src/api/auth.py')).findByRole('alert')).toBeTruthy();
+    await user.click(checkbox('src/api/auth.py'));
+    await waitFor(() => expect(Object.keys(data.viewed as object)).toHaveLength(1));
+  });
+});
+
+describe('FilesTab: expansion follows derived state', () => {
+  const KEY = viewedKey(REPO, 'main', 'feat', 'src/api/users.py');
+
+  it('re-expands a ticked file whose blob changes, with the "changed since viewed" tag', async () => {
+    const user = userEvent.setup();
+    const view = renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.click(checkbox('src/api/users.py'));
+    expect(body('src/api/users.py')).toBeNull();
+    const changed = [file('src/api/users.py', { newBlob: 'd'.repeat(40) }), files[1], files[2]];
+    view.rerender(<FilesTab files={changed} from="m" to="c2" repoId={REPO} base="main" compare="feat" />);
+    await waitFor(() => expect(body('src/api/users.py')).toBeTruthy());
+    expect(within(card('src/api/users.py')).getByText('changed since viewed')).toBeTruthy();
+    expect(checkbox('src/api/users.py').checked).toBe(false);
+  });
+
+  it('expands when the viewed entry is removed from storage elsewhere', async () => {
+    installChrome({ viewed: { [KEY]: 'a'.repeat(40) } });
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    expect(body('src/api/users.py')).toBeNull();
+    externalChange('viewed', {});
+    await waitFor(() => expect(body('src/api/users.py')).toBeTruthy());
+  });
+
+  it('drops a manual expand when the file becomes viewed elsewhere', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/auth.py');
+    await user.click(within(card('src/api/auth.py')).getByRole('button', { name: /auth\.py/ }));
+    expect(body('src/api/auth.py')).toBeNull(); // manually collapsed
+    externalChange('viewed', { [viewedKey(REPO, 'main', 'feat', 'src/api/auth.py')]: 'b'.repeat(40) });
+    await waitFor(() => expect(checkbox('src/api/auth.py').checked).toBe(true));
+    expect(body('src/api/auth.py')).toBeNull();
+    await user.click(within(card('src/api/auth.py')).getByRole('button', { name: /auth\.py/ }));
+    expect(body('src/api/auth.py')).toBeTruthy(); // manual expand of a viewed card
+    externalChange('viewed', {});
+    await waitFor(() => expect(checkbox('src/api/auth.py').checked).toBe(false));
+    expect(body('src/api/auth.py')).toBeTruthy();
+  });
+
+  it('collapses an unticked file when a skip rule starts matching it', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.click(checkbox('src/api/users.py'));
+    await user.click(checkbox('src/api/users.py'));
+    expect(body('src/api/users.py')).toBeTruthy();
+    externalChange('rulesRepo', { [REPO]: ['users.py'] });
+    await waitFor(() => expect(card('src/api/users.py').getAttribute('data-skipped')).toBe('true'));
+    expect(body('src/api/users.py')).toBeNull();
+  });
+});
