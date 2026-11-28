@@ -3,3 +3,4 @@ host/dist/
 extension/dist/
 extension/extension-key.pem
 .superpowers/
+release/
