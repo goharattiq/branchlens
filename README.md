@@ -1,119 +1,334 @@
-# BranchLens
+<!-- ░▒▓█ BRANCHLENS — review your local git branch before you open the PR █▓▒░ -->
 
-A Chrome extension for self-reviewing committed work on a local git branch before you open a GitHub PR.
-Go through your branch the way a reviewer would on GitHub's PR page: commits, file-by-file diffs,
-"Viewed" checkboxes, split/unified view. Nothing needs to be pushed, and nothing is ever written to your
-repository (the only exception is the Fetch button, which runs `git fetch --prune`).
+<div align="center">
 
-It works through a small native messaging host (Node.js) that runs your real `git`, so diffs match what
-GitHub will show: the branch diff is always three-dot (`base...compare`) with rename detection on.
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2DA44E,50:1F883D,100:8250DF&height=220&section=header&text=BranchLens&fontSize=60&fontColor=ffffff&fontAlignY=36&desc=Review%20your%20local%20branch%20before%20you%20open%20the%20PR&descAlignY=58&descSize=18&animation=fadeIn" width="100%" alt="BranchLens" />
 
-Requirements: macOS, Google Chrome, Node.js 18+, git (2.36+ recommended for the merge-commit view).
+<a href="https://git.io/typing-svg">
+  <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=20&duration=3000&pause=800&color=1F883D&center=true&vCenter=true&width=720&lines=%F0%9F%94%8D+A+GitHub-style+PR+page+for+your+local+branch;%F0%9F%8C%BF+Commits%2C+diffs+and+Viewed+ticks%2C+no+push+needed;%F0%9F%94%92+Read-only%3A+nothing+is+written+to+your+repo" alt="Typing tagline" />
+</a>
 
-## Install
+<br/>
 
-```sh
+<!-- ── CORE STACK ─────────────────────────────────────────── -->
+<p>
+<img src="https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" />
+<img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
+<img src="https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black" />
+<img src="https://img.shields.io/badge/Node.js-18%2B-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white" />
+<img src="https://img.shields.io/badge/git-2.36%2B-F05032?style=for-the-badge&logo=git&logoColor=white" />
+</p>
+<p>
+<img src="https://img.shields.io/badge/macOS-only-000000?style=flat-square&logo=apple&logoColor=white" />
+<img src="https://img.shields.io/badge/diffs-three--dot%2C_like_GitHub-8250DF?style=flat-square" />
+<img src="https://img.shields.io/badge/your_repo-read--only-555555?style=flat-square" />
+<img src="https://img.shields.io/badge/no_server-native_messaging-2EA44F?style=flat-square" />
+<img src="https://img.shields.io/badge/tests-vitest_%2B_e2e-0CA30C?style=flat-square" />
+</p>
+
+</div>
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/rainbow.png" width="100%" alt="divider" />
+
+## 📡 Transmission
+
+> **BranchLens** is a Chrome extension for **self-reviewing committed work on a local git branch** before you open a
+> GitHub PR. Go through your branch the way a reviewer would on GitHub's PR page: commits, file-by-file diffs,
+> "Viewed" checkboxes, split or unified view.
+
+Nothing needs to be pushed, and nothing is ever written to your repository. The one exception is the **Fetch**
+button, which runs `git fetch --prune` when you press it.
+
+It works through a small native messaging host (Node.js) that runs your real `git`, so the diffs match what GitHub
+will show: the branch diff is always three-dot (`base...compare`) with rename detection on.
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## ✨ Highlights
+
+| | |
+|---|---|
+| 🗂️ **Every repo, one picker** | Finds every git repo under your project folders (up to 4 levels deep). Linked worktrees fold into their repo, and recently used repos come first. |
+| 🌿 **Base / Compare pickers** | Searchable, with local and remote branches. Sensible defaults on first use, and your last choice is restored per repo. |
+| 🧾 **Commits tab** | Click a commit to see only its changes, or shift-click for a range. Merge commits show only what *you* changed while merging. |
+| 📄 **Files changed tab** | File tree, path filter, unified/split toggle, syntax highlighting, expandable context and lazy-loaded diffs. |
+| ✅ **Viewed ticks** | Collapse a file and fill the progress bar. If a later commit changes the file, the tick clears and it shows "changed since viewed". |
+| 🚫 **Skip rules** | `.gitignore`-style rules, global and per repo, fold away lockfiles, build output and minified files. |
+| 🔄 **Fetch on demand** | `git fetch --prune` only when you press the button. Refresh happens by itself when you come back to the tab. |
+| 🔗 **Linkable state** | `review.html?repo=...&base=...&compare=...` records where you are, so a reload keeps your place. |
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## 🛰️ System Architecture
+
+```mermaid
+flowchart LR
+    subgraph EXT["🧩 Chrome extension (Manifest V3)"]
+        SW["⚙️ Service worker<br/>toolbar icon → Review tab"]
+        REVIEW["🔍 Review page<br/>commits · files · diffs"]
+        OPTS["🛠️ Settings page<br/>folders · rules · hidden repos"]
+        STORE[("💾 chrome.storage<br/>viewed · rules · last branches")]
+    end
+
+    subgraph HOST["🟩 Native host (~/.branchlens)"]
+        MAIN["📨 JSON-RPC over stdio<br/>1 MB message cap"]
+        CFG[("📝 config.json<br/>project folders · git path")]
+    end
+
+    REPO[("🌿 Your git repos<br/>read-only")]
+
+    SW --> REVIEW
+    REVIEW <-->|chrome.runtime · nativeMessaging| MAIN
+    OPTS <-->|getRoots · addRoot · removeRoot| MAIN
+    REVIEW --> STORE
+    OPTS --> STORE
+    MAIN --> CFG
+    MAIN -->|execFile git · never a shell| REPO
+```
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## 🚀 Ignition Sequence
+
+**Prerequisites** → macOS · Google Chrome · Node.js 18+ · git (2.36+ recommended for the merge-commit view)
+
+```bash
+# 1 ── Install dependencies
 npm install
-npm run build            # builds the native host (host/dist) and the extension (extension/dist)
-./install/install.sh     # installs the host into ~/.branchlens and registers it with Chrome
+
+# 2 ── Build the native host (host/dist) and the extension (extension/dist)
+npm run build
+
+# 3 ── Install the host into ~/.branchlens and register it with Chrome
+./install/install.sh
 ```
 
 Then load the extension:
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and choose the `extension/dist` folder of this project.
-3. The extension ID shown must equal the one in `extension/extension-id.txt`
-   (`dblpaimabafeheimpikflddiefimeoga`); the `key` in the manifest pins it.
-4. Click the toolbar icon. On first run, add your projects folder (for example `~/projects`).
+1. 🧪 Open `chrome://extensions` and turn on **Developer mode**.
+2. 📂 Click **Load unpacked** and choose the `extension/dist` folder of this project.
+3. 🪪 Check that the extension ID equals the one in `extension/extension-id.txt` (`dblpaimabafeheimpikflddiefimeoga`).
+   The `key` in the manifest pins it, and the host only accepts that ID.
+4. 🗂️ Click the toolbar icon. On first run, add your projects folder (for example `~/projects`).
 
-`install.sh` accepts `--prefix DIR` and `--manifest-dir DIR` to install somewhere else (used by the tests).
-It records the absolute paths of `node` and `git` as your login shell resolves them, so Chrome (which starts
-the host with a minimal `PATH`) runs the same tools you use in a terminal.
+`install.sh` records the absolute paths of `node` and `git` as your login shell resolves them, so Chrome (which starts
+the host with a minimal `PATH`) runs the same tools you use in a terminal. It accepts `--prefix DIR` and
+`--manifest-dir DIR` to install somewhere else (the tests use these).
 
-## Use
+<div align="center">
 
-- The toolbar icon opens (or focuses) the Review tab.
-- **Repo**: every git repo under your project folders is listed (up to 4 levels deep). Linked worktrees are
-  folded into their repo. Recently used repos come first.
-- **Base / Compare**: searchable branch pickers (local and remote). On first use, compare is the branch
-  checked out in the main working copy and base is `origin/HEAD`'s target, falling back to `origin/main`,
-  `origin/master`, `main`, `master`, `develop`. Your last choice is restored per repo.
-- **Fetch** runs `git fetch --prune` for the current repo, then refreshes. It never runs automatically. If it
-  fails, git's error text is shown and the review keeps working with the refs you have.
-- **Refresh** re-reads branches and commits from your local repo (no fetch). This also happens on its own
-  when you come back to the Review tab, so new local commits show up without reloading the page.
-- **Commits** tab: click a commit to see only its changes; shift-click selects a contiguous range. Merge
-  commits show only what you changed while merging (`git show --remerge-diff`); ranges stop at merges so
-  that `develop`'s changes are never shown as yours.
-- **Files changed** tab: file tree, filter box (substring match on the path), unified/split toggle, syntax
-  highlighting, expandable context, lazy-loaded diffs.
-- **Viewed** collapses a file and counts toward the progress bar. If a later commit changes the file, the
-  tick is cleared and the file shows "changed since viewed".
-- The URL (`review.html?repo=...&base=...&compare=...`) records where you are, so reload keeps your place.
+**🔍 Toolbar icon → pick a repo → set Base and Compare → review like it's a PR**
 
-### Keyboard shortcuts
+</div>
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## 🔍 The Review Page
+
+The toolbar icon opens the Review tab, or focuses it if it's already open.
+
+<table>
+<tr><td valign="top">
+
+**🧭 Header**
+
+| Control | Does |
+|---|---|
+| **Repo** | Every git repo under your project folders. Linked worktrees are folded into their repo. |
+| **Base** | Defaults to `origin/HEAD`'s target, falling back to `origin/main`, `origin/master`, `main`, `master`, `develop` |
+| **Compare** | Defaults to the branch checked out in the main working copy |
+| **Fetch** | `git fetch --prune` for this repo, then refresh. On failure, git's error is shown and you keep the refs you have. |
+| **Refresh** | Re-reads branches and commits locally (no fetch). Also runs when you come back to the tab. |
+| **Settings** | Project folders, skip rules and hidden repos |
+
+</td><td valign="top">
+
+**📑 Tabs**
+
+| Tab | Shows |
+|---|---|
+| **Commits** | Every commit on the branch. Click one for only its changes; shift-click selects a contiguous range. |
+| **Files changed** | The file tree with a path filter, and each file's diff in unified or split view |
+
+**⌨️ Keyboard**
 
 | Key | Action |
-| --- | --- |
+|---|---|
 | `j` / `k` | next / previous file |
 | `v` | toggle Viewed on the current file |
 | `/` | focus the file filter |
 | `?` | show the shortcut help |
 
-### Skip rules
+</td></tr>
+</table>
 
-Skipped files stay in the tree (greyed, with a no-entry icon) but their diff is collapsed with a
-"Skipped by rule ..." note, and they are excluded from the Viewed progress. Rules use `.gitignore` syntax
-and exist at two levels: global (all repos) and per repo. A file is skipped if any rule matches.
+**Merge commits** show only what you changed while merging, such as conflict resolutions
+(`git show --remerge-diff`). Ranges stop at merges, so `develop`'s changes are never shown as yours. The full-branch
+view is unaffected: like GitHub, the three-dot diff starts from the latest merge base.
+
+**Viewed** collapses a file and counts toward the progress bar. The tick is tied to the file's content, so if a later
+commit changes the file, the tick is cleared and the file shows "changed since viewed".
+
+### 🚫 Skip rules
+
+Skipped files stay in the tree (greyed, with a no-entry icon), but their diff is collapsed with a
+"Skipped by rule ..." note and they don't count toward the Viewed progress. Rules use `.gitignore` syntax and exist
+at two levels, global (all repos) and per repo. A file is skipped if any rule matches.
 
 Default global rules: `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock`,
 `Cargo.lock`, `dist/`, `build/`, `*.map`, `*.min.js`, `*.min.css`.
 
-Edit rules, project folders and hidden repos on the **Settings** page (the button in the header). Each rule
-shows how many files it matches in the comparison currently open. In the file tree, the `...` menu next to a
-file offers "Skip files like this..." with a pre-filled repo rule.
+Edit them on the **Settings** page, where each rule shows how many files it matches in the comparison currently
+open. In the file tree, the `...` menu next to a file offers **Skip files like this...** with a pre-filled repo rule.
 
-## Try it on a demo repo
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-```sh
-bash scripts/make-demo-repo.sh            # creates ~/branchlens-demo/demo (or pass a target directory)
+## 🛠️ Command Deck
+
+<table>
+<tr><td valign="top">
+
+**⚙️ Build & Install**
+```bash
+npm install
+npm run build
+./install/install.sh
 ```
 
-Add `~/branchlens-demo` as a project folder. The demo has a `feature` branch against `develop` with a rename, a
-binary file, a lockfile, a unicode path, a merge from `develop` with a hand-resolved conflict, and a linked
+</td><td valign="top">
+
+**🧪 Test**
+```bash
+npm test              # vitest
+npm run typecheck
+npm run test:install  # temp dirs only
+npm run test:e2e      # throw-away Chromium
+```
+
+</td><td valign="top">
+
+**🎭 Demo repo**
+```bash
+# creates ~/branchlens-demo/demo
+# (or pass a target directory)
+bash scripts/make-demo-repo.sh
+```
+
+</td></tr>
+</table>
+
+**🎭 The demo repo.** Add `~/branchlens-demo` as a project folder. It has a `feature` branch against `develop` with a
+rename, a binary file, a lockfile, a unicode path, a merge from `develop` with a hand-resolved conflict, and a linked
 worktree.
 
-## Development
+**🧪 End-to-end tests.** `test:e2e` loads `extension/dist` in a throw-away Chromium profile and drives the Review
+page. It needs a Chromium already cached by Playwright (`~/Library/Caches/ms-playwright/chromium-*`), or set
+`BRANCHLENS_CHROMIUM`. It builds its own demo repo and profile and never touches your real Chrome profile or
+`~/.branchlens`. Set `KEEP=1` to keep the temp directory.
 
-```sh
-npm test              # unit and integration tests (vitest)
-npm run typecheck
-npm run test:install  # installer test (temp dirs only)
-npm run test:e2e      # loads extension/dist in a throw-away Chromium profile and drives the Review page
-node scripts/check-real-repo.mjs <repo> [base] [--root DIR]   # read-only: host vs `git diff --shortstat`
+**🔬 Check against a real repo.** This is read-only and compares the host's numbers with `git diff --shortstat`:
+
+```bash
+node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 ```
 
-`test:e2e` needs a Chromium already cached by Playwright (`~/Library/Caches/ms-playwright/chromium-*`, or set
-`BRANCHLENS_CHROMIUM`). It builds its own demo repo and its own profile and never touches your real Chrome profile
-or `~/.branchlens`. Set `KEEP=1` to keep the temp directory.
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## Uninstall
+## 🧬 Tech Constellation
 
-1. Delete the host and its config: `rm -rf ~/.branchlens`
+<div align="center">
+
+| Layer | Technology |
+|-------|-----------|
+| **Extension** | Chrome Manifest V3 · a service worker for the toolbar icon · `nativeMessaging` and `storage` permissions |
+| **UI** | React 18 · `highlight.js` for syntax highlighting · `ignore` for `.gitignore`-style skip rules |
+| **Host** | Node.js 18+ · length-prefixed JSON over stdio · `execFile` on your real `git` |
+| **State** | `chrome.storage.local` for viewed ticks, rules and branch choices · `config.json` for the host's project folders |
+| **Build** | `tsc` for the host · Vite for the extension · `install.sh` for the launcher and Chrome host manifest |
+| **Quality** | Vitest with Testing Library and jsdom · a Playwright-driven e2e run · an installer test |
+
+</div>
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## 🔧 Data & Storage
+
+<details>
+<summary><b>▶ What lives where</b></summary>
+
+| Item | Where |
+|-------|--------|
+| **Host** | `~/.branchlens/host/`, started through `~/.branchlens/launcher.sh` |
+| **Host config** | `~/.branchlens/config.json`: your project folders and the path to `git` |
+| **Host manifest** | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json` |
+| **Review state** | `chrome.storage.local`: viewed ticks, global and repo skip rules, hidden repos, last base/compare per repo, split/unified preference and the cached repo list |
+| **Your repos** | Read only. BranchLens never reads the working tree, only committed history, and only `git fetch --prune` changes anything (remote refs). |
+
+</details>
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## ⚠️ Non-Negotiable Protocols
+
+> Load-bearing rules. Break them and either the review lies to you or a web page could read your code.
+
+- 🔺 **Three-dot, renames on.** The branch diff is always `base...compare` with rename detection, so it matches GitHub's PR page.
+- 🐚 **Never a shell.** Git always runs through `execFile` with an argument array, never a shell string.
+- 🗂️ **The host owns the project folders.** Every repo path must resolve inside one of them, and the page can only change the list through `getRoots`, `addRoot` and `removeRoot`.
+- 🪪 **One origin.** The host manifest only allows the extension ID in `extension/extension-id.txt`.
+- 🔎 **Validate before use.** Refs are checked before git sees them, and file paths always go after `--`.
+- 📦 **Stay under 1 MB.** Chrome drops any native message over 1 MB, so the file list and each file's diff are fetched separately, and a very large diff waits for a "load anyway".
+- 🔀 **Merges aren't yours.** A merge commit is never diffed against its first parent, and commit ranges never include one.
+- 🔒 **Read-only by default.** Only the Fetch button may change anything, and it never runs on its own.
+
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## 🩺 Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| **"Install the git helper"** screen, or host not found | Re-run `./install/install.sh`, then reload the Review tab. Make sure you loaded the extension from `extension/dist` so its ID matches `extension/extension-id.txt`; the host only accepts that origin. |
+| It stopped working after switching Node versions (nvm, etc.) | The installer records the absolute path of the `node` it found. Switch to the Node you want and re-run `./install/install.sh`. |
+| A repo is missing | It must be inside a project folder (Settings), at most 4 levels deep, and not hidden. Use **Rescan**, and check that it isn't under a folder named `node_modules`, `dist`, `build`, `.venv`, `venv` or `.cache` (those aren't scanned). |
+| Fetch fails | The error is git's own. Run `git fetch` in a terminal (for example to enter an SSH passphrase), then press Fetch again. Fetch on a repo with no remote succeeds without doing anything. |
+| Merge commit view is empty or odd | It needs git 2.36 or newer. Older versions fall back to a combined diff. |
+
+<details>
+<summary><b>▶ Uninstall</b></summary>
+
+1. Delete the host and its config:
+
+   ```bash
+   rm -rf ~/.branchlens
+   ```
+
 2. Delete the host manifest:
-   `rm "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json"`
+
+   ```bash
+   rm "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json"
+   ```
+
 3. Remove the extension at `chrome://extensions`.
 
-## Troubleshooting
+</details>
 
-- **"Install the git helper" screen / host not found**: re-run `./install/install.sh`, then reload the Review
-  tab. Make sure you loaded the extension from `extension/dist` so its ID matches `extension/extension-id.txt`;
-  the host only accepts that origin.
-- **It stopped working after switching Node versions (nvm, etc.)**: the installer records the absolute path of
-  the `node` it found. Switch to the Node you want and re-run `./install/install.sh`.
-- **A repo is missing**: it must be inside a project folder (Settings), at most 4 levels deep, and not
-  hidden. Use Rescan, or check that its folder is not named `node_modules`, `dist`, `build`, `.venv`, `venv`
-  or `.cache` (those are not scanned).
-- **Fetch fails**: the error is git's own. Run `git fetch` in a terminal (for example to enter an SSH
-  passphrase), then press Fetch again. Fetch on a repo with no remote succeeds without doing anything.
-- **Merge commit view is empty or odd**: it needs git 2.36 or newer; older versions fall back to a combined diff.
+<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
+
+## 🧭 Project Layout
+
+| Path | Role |
+|---|---|
+| `extension/` | The Chrome extension: `manifest.json`, the Review page (`src/review/`), the Settings page (`src/options/`), shared logic (`src/lib/`) and the service worker (`src/sw.ts`). `extension-id.txt` holds the pinned ID. |
+| `host/` | The native messaging host: message framing, the RPC methods, repo discovery, config and the `git` runner. |
+| `shared/` | Types shared by the extension and the host: the RPC methods, error codes and data shapes. |
+| `install/` | `install.sh`, the launcher template and the installer test. |
+| `scripts/` | The demo repo generator, the e2e runner and the real-repo check. |
+| `docs/` | The design spec and the implementation plan. |
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:8250DF,50:1F883D,100:2DA44E&height=140&section=footer&text=Review%20it%20before%20they%20do%20%F0%9F%94%8D&fontSize=26&fontColor=ffffff&fontAlignY=70" width="100%" alt="footer" />
+
+<div align="center">
+
+_Built with React, TypeScript & your own git · no server, no push, just your branch_
+
+</div>
