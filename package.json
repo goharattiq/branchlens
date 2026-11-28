@@ -1,0 +1,16 @@
+{
+  "name": "local-branch-review",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "build:host": "tsc -p host",
+    "build:ext": "vite build --config extension/vite.config.ts",
+    "build": "npm run build:host && npm run build:ext"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

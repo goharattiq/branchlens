@@ -1,0 +1,26 @@
+export interface RpcRequest { id: number; method: MethodName; params: unknown }
+export type RpcResponse =
+  | { id: number; result: unknown }
+  | { id: number; error: { code: ErrorCode; message: string } };
+export type ErrorCode = 'NOT_IN_ROOTS' | 'REPO_NOT_FOUND' | 'BAD_REF' | 'NO_MERGE_BASE'
+  | 'GIT_FAILED' | 'TIMEOUT' | 'UNKNOWN_METHOD' | 'BAD_PARAMS';
+export type MethodName = 'getRoots' | 'addRoot' | 'removeRoot' | 'discoverRepos' | 'listBranches'
+  | 'compareSummary' | 'fileDiff' | 'fileContent' | 'commitRangeSummary' | 'mergeCommitDiff'
+  | 'fetch' | 'hostInfo';
+
+export interface Repo { id: string; path: string; root: string; displayName: string; worktrees: string[] }
+export interface Branch { name: string; kind: 'local' | 'remote'; lastCommitTime: number; worktreePath: string | null }
+export interface BranchList { branches: Branch[]; current: string | null; originHead: string | null }
+export type FileStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T';
+export interface FileChange {
+  path: string; oldPath: string | null; status: FileStatus;
+  additions: number | null; deletions: number | null; // null = binary
+  oldBlob: string; newBlob: string; // 40-hex; all-zero for absent side
+}
+export interface Commit { sha: string; parents: string[]; subject: string; body: string;
+  authorName: string; authorTime: number; isMerge: boolean }
+export interface CompareSummary { mergeBase: string; baseSha: string; compareSha: string;
+  commits: Commit[]; files: FileChange[] }
+export interface FileDiffChunk { text: string; nextChunk: number | null }
+export type FileDiffResult = ({ kind: 'diff' } & FileDiffChunk) | { kind: 'tooLarge'; bytes: number };
+export interface HostInfo { version: string; gitVersion: string; supportsRemergeDiff: boolean }
