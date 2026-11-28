@@ -2,9 +2,19 @@
   "manifest_version": 3,
   "name": "BranchLens",
   "version": "0.1.0",
-  "description": "Review local git branch diffs in a GitHub-style UI.",
+  "description": "Review your local git branch like a GitHub PR before you push. Needs the free BranchLens helper (macOS).",
+  "homepage_url": "https://github.com/goharattiq/branchlens",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsphIT4e72kSnekPfvj9OBykadZrNlkXCiq63BfDIJptlOd6ucIKLTLHTZYhlzSE/1c7v1uxNbBhTyAZBv1ZFI/mgKq5bhh37G8m59jWkrHSldgS7K/eIfvbfFnYIrWy1TDHgrUIw2FejSe04YApq2YqjhsP7+0O9Ax2Yu4ILDBWtFBYaSbKmZDG+HpEfqdCM2oGc81LNylOIZOK2MgH68AIzs9ZWcdCiHlnd/0b5oohEGy37EuSIpWyIZ3WWobnOJERT4lPT+YqCfe9oR5KZoTIrjaW9bUhkwQL0lfIzysbEzJiu/sjTLKGZXJXl+wGwHcJ6KtFCOWprWjJLSk3HOwIDAQAB",
-  "action": { "default_title": "BranchLens" },
+  "action": {
+    "default_title": "BranchLens",
+    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" }
+  },
   "background": { "service_worker": "sw.js", "type": "module" },
   "permissions": ["nativeMessaging", "storage"],
   "options_page": "options.html"
