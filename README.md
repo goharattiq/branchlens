@@ -248,6 +248,9 @@ page. It needs a Chromium already cached by Playwright (`~/Library/Caches/ms-pla
 `BRANCHLENS_CHROMIUM`. It builds its own demo repo and profile and never touches your real Chrome profile or
 `~/.branchlens`. Set `KEEP=1` to keep the temp directory.
 
+**🏪 Chrome Web Store.** `npm run package` builds `release/branchlens-<version>.zip` for upload. See
+[docs/chrome-web-store.md](docs/chrome-web-store.md) for the listing text, the Privacy-tab answers and the steps.
+
 **🔬 Check against a real repo.** This is read-only and compares the host's numbers with `git diff --shortstat`:
 
 ```bash

@@ -19,7 +19,14 @@ export function SetupScreen() {
     <Blankslate illustration="unplugged" title="Install the git helper" headingLevel={1} spacious>
       <p>BranchLens needs a small helper program that runs git on your machine. It isn't installed yet.</p>
       <ol className="steps">
-        <li>In this project folder run <code>./install/install.sh</code></li>
+        <li>
+          Get the code from{' '}
+          <a href="https://github.com/goharattiq/branchlens#-ignition-sequence" target="_blank" rel="noreferrer">
+            github.com/goharattiq/branchlens
+          </a>{' '}
+          (macOS, Node.js 18+ and git required)
+        </li>
+        <li>In that folder run <code>npm install</code>, then <code>./install/install.sh</code></li>
         <li>Reload this page</li>
       </ol>
     </Blankslate>

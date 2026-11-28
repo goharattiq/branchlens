@@ -1,0 +1,145 @@
+# Publishing BranchLens to the Chrome Web Store
+
+Everything that goes into the store is prepared in this repo. The steps marked **(you)** happen in the
+[Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) and need your Google account.
+
+## 0. One-time: developer account (you)
+
+1. Open the Developer Dashboard and sign in with the Google account that should own the listing. The account email
+   can't be changed later.
+2. Accept the developer agreement and pay the one-time registration fee (the dashboard shows the current amount).
+3. On the **Account** tab, set a contact email and verify it. Publishing is blocked until it's verified.
+
+## 1. Build the upload
+
+```bash
+npm install
+```
+
+```bash
+npm run package
+```
+
+This writes `release/branchlens-<version>.zip`, with `manifest.json` at the zip root. The `key` field is removed from
+the packaged manifest only, because the store assigns the item's ID itself.
+
+## 2. Upload as a draft and pin the ID (do this before submitting)
+
+The native helper only answers the extension ID listed in `extension/extension-id.txt`. The store ID will differ from the
+current dev ID (`dblpaimabafeheimpikflddiefimeoga`), so it has to be adopted **before** the listing goes live, or store
+users get a helper that refuses to connect.
+
+1. **(you)** Dashboard → **Add new item** → upload `release/branchlens-0.1.0.zip`. Don't submit yet.
+2. **(you)** Open the item's **Package** tab → **View public key**. Copy the text between `-----BEGIN PUBLIC KEY-----`
+   and `-----END PUBLIC KEY-----` and join it into one line.
+3. Replace `"key"` in `extension/manifest.json` with that line, then regenerate the ID file:
+
+   ```bash
+   node scripts/extension-id.mjs > extension/extension-id.txt
+   ```
+
+4. Check that the new ID equals the **Item ID** shown at the top of the dashboard, then update the ID quoted in
+   `README.md`.
+5. Re-run the checks and re-register the helper with the new ID:
+
+   ```bash
+   npm run build && npm run test:e2e
+   ```
+
+   ```bash
+   ./install/install.sh
+   ```
+
+6. Rebuild the zip with `npm run package` and upload it again on the **Package** tab.
+
+Anyone who installed the helper before this change must re-run `./install/install.sh`.
+
+## 3. Store listing tab (you, copy from here)
+
+**Name:** BranchLens
+
+**Summary (≤132 characters):**
+Review your local git branch like a GitHub PR before you push. Needs the free BranchLens helper (macOS).
+
+**Category:** Developer Tools  **Language:** English
+
+**Description:**
+
+```text
+BranchLens gives your local git branch a GitHub-style pull-request page, so you can review your own work before you push or open the PR.
+
+• Commits tab: click a commit to see only its changes, shift-click for a range. Merge commits show only what you changed while merging.
+• Files changed tab: file tree, path filter, unified or split diffs, syntax highlighting and expandable context.
+• Viewed ticks with a progress bar. A tick clears when a later commit changes the file.
+• Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
+• Every git repo under your project folders in one picker, with linked worktrees folded in.
+• Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
+• Light, dark and system themes.
+
+Diffs are three-dot (base...compare) with rename detection, so they match what GitHub will show.
+
+REQUIREMENT: BranchLens uses a small open-source helper that runs your real git on your Mac (macOS, Node.js 18+, git). Install it once:
+  1. Get the code: https://github.com/goharattiq/branchlens
+  2. Run: npm install && ./install/install.sh
+  3. Click the BranchLens toolbar icon and add the folder that holds your repositories.
+
+Privacy: no analytics, no accounts, no servers. Everything stays on your computer.
+```
+
+**Icon:** taken from the package (`icons/icon-128.png`).
+
+**Screenshots (1280×800, upload in this order):**
+`docs/screenshots/files-dark.png`, `files-light.png`, `split-dark.png`, `commits-dark.png`, `options-dark.png`.
+
+**Homepage URL:** https://github.com/goharattiq/branchlens
+**Support URL:** https://github.com/goharattiq/branchlens/issues
+
+## 4. Privacy tab (you, copy from here)
+
+**Single purpose:**
+Show the committed changes on a local git branch as a GitHub-style pull-request review page.
+
+**Permission justifications:**
+
+- `nativeMessaging`: The extension's only data source is a local helper program, installed by the user, that runs
+  read-only git commands on repositories in folders the user chose. Native messaging is how the review page asks it for
+  branches, commits and diffs. Without it the extension can't show anything.
+- `storage`: Saves the user's settings (skip rules, hidden repos), the last base/compare branches per repo and which
+  files were marked "Viewed", in the user's own browser profile.
+
+**Remote code:** No, I am not using remote code. All JavaScript is bundled in the package.
+
+**Data usage:** tick none of the data types. Tick all three limited-use certifications (no selling, no unrelated use,
+no creditworthiness use).
+
+**Privacy policy URL:** https://github.com/goharattiq/branchlens/blob/main/PRIVACY.md
+(This link works only after `PRIVACY.md` is merged to `main`.)
+
+## 5. Distribution tab (you)
+
+- **Visibility:** *Unlisted* is a safe first release: only people with the link can install it. Switch to *Public* later.
+- **Regions:** all regions. **Pricing:** free.
+
+## 6. Test instructions for the reviewer (Test instructions tab)
+
+```text
+BranchLens needs a local companion program (native messaging host) and macOS. Without it the extension shows an "Install the git helper" screen, which is the expected state.
+
+To test fully on macOS with Node.js 18+ and git:
+1. git clone https://github.com/goharattiq/branchlens && cd branchlens
+2. npm install && ./install/install.sh
+3. bash scripts/make-demo-repo.sh   (creates ~/branchlens-demo/demo with a feature branch)
+4. Click the BranchLens toolbar icon, add ~/branchlens-demo as a project folder, choose the "demo" repo, set Base = develop and Compare = feature.
+No account or credentials are needed.
+```
+
+## 7. Submit (you)
+
+Click **Submit for review**. Reviews usually take from a few days to a few weeks. Extensions that use
+`nativeMessaging` can get a closer look.
+
+## Releasing an update
+
+1. Bump `version` in `extension/manifest.json` (and `package.json`).
+2. `npm run package`
+3. Dashboard → **Package** → **Upload new package** → **Submit for review**.
