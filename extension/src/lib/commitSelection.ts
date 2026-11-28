@@ -9,6 +9,13 @@ export type Selection =
 export const MERGE_HINT =
   'Ranges stop at merges so develop\'s changes aren\'t shown as yours. Use "Show all changes" for the whole branch.';
 
+/**
+ * Rows `i` and `i + 1` of the newest-first list are one straight step of history: the older one is the
+ * newer one's first parent. `--topo-order` lists what a merge brought in right after the merge, next to the
+ * branch's own commits, so adjacent rows are not necessarily parent and child.
+ */
+const linked = (commits: Commit[], i: number): boolean => commits[i].parents[0] === commits[i + 1]?.sha;
+
 /** The commit a shift-click extends from, when nothing more specific is known. */
 function anchorOf(sel: Selection): string | null {
   return sel.kind === 'commit' || sel.kind === 'merge' ? sel.sha : null;
@@ -17,7 +24,8 @@ function anchorOf(sel: Selection): string | null {
 /**
  * Click / shift-click on a commit row. `commits` is newest first.
  * `anchor` is the last plain-clicked commit; when omitted it is the single selected commit (if any).
- * Ranges never include a merge commit: they stop just before one.
+ * Ranges never include a merge commit and only follow a straight first-parent chain: they stop just before
+ * a merge or wherever the chain breaks.
  */
 export function clickCommit(
   commits: Commit[],
@@ -44,6 +52,7 @@ export function clickCommit(
     if (commits[i].isMerge) { stopped = true; break; }
     picked.push(commits[i].sha);
     if (i === target) break;
+    if (!linked(commits, Math.min(i, i + step))) { stopped = true; break; }
   }
   if (step < 0) picked.reverse(); // newest first
   const hint = stopped ? MERGE_HINT : null;
@@ -59,7 +68,7 @@ export function selectionRange(sel: Selection): { fromCommit: string; toCommit: 
   return null;
 }
 
-/** Selected SHAs from the URL → selection. Anything that doesn't match the commit list means "all". */
+/** Selected SHAs from the URL → selection. Anything that isn't one commit or a straight chain of the list means "all". */
 export function selectionFromUrl(commits: Commit[], shas: string[] | undefined): Selection {
   const all: Selection = { kind: 'all' };
   if (!shas || shas.length === 0) return all;
@@ -70,8 +79,8 @@ export function selectionFromUrl(commits: Commit[], shas: string[] | undefined):
     return c.isMerge ? { kind: 'merge', sha: c.sha } : { kind: 'commit', sha: c.sha };
   }
   idx.sort((a, b) => a - b);
-  const contiguous = idx.every((v, i) => i === 0 || v === idx[i - 1] + 1);
-  if (!contiguous || idx.some((i) => commits[i].isMerge)) return all;
+  const chain = idx.every((v, i) => i === 0 || (v === idx[i - 1] + 1 && linked(commits, idx[i - 1])));
+  if (!chain || idx.some((i) => commits[i].isMerge)) return all;
   return { kind: 'range', shas: idx.map((i) => commits[i].sha) };
 }
 

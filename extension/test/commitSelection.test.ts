@@ -4,11 +4,16 @@ import {
   clickCommit, selectionFromUrl, selectionRange, selectionToUrl, MERGE_HINT, type Selection,
 } from '../src/lib/commitSelection';
 
-const mk = (sha: string, isMerge = false): Commit => ({
-  sha, parents: isMerge ? ['p1', 'p2'] : ['p1'], subject: sha, body: '', authorName: 'me', authorTime: 0, isMerge,
+const mk = (sha: string, parents: string[]): Commit => ({
+  sha, parents, subject: sha, body: '', authorName: 'me', authorTime: 0, isMerge: parents.length > 1,
 });
-// Newest first.
-const commits = [mk('c5'), mk('M4', true), mk('c3'), mk('c2'), mk('c1')];
+// Newest first; a straight first-parent chain through the merge M4 (whose second parent is off the list).
+const commits = [mk('c5', ['M4']), mk('M4', ['c3', 'x']), mk('c3', ['c2']), mk('c2', ['c1']), mk('c1', ['base'])];
+// --topo-order puts the commits a merge brought in (D2, D1) right after it, next to the branch's own F1, F0:
+// there is no merge row between D1 and F1, but D1's parent is not F1.
+const nonLinear = [
+  mk('F3', ['M']), mk('M', ['F1', 'D2']), mk('D2', ['D1']), mk('D1', ['base']), mk('F1', ['F0']), mk('F0', ['base']),
+];
 const ALL: Selection = { kind: 'all' };
 
 describe('clickCommit', () => {
@@ -71,6 +76,21 @@ describe('clickCommit', () => {
     });
   });
 
+  it('stops a range where the first-parent chain breaks, even without a merge row in between', () => {
+    // D1 -> F1 (older): D1's parent is not F1, so the range is cut to D1 alone.
+    expect(clickCommit(nonLinear, { kind: 'commit', sha: 'D1' }, 'F1', true)).toEqual({
+      selection: { kind: 'commit', sha: 'D1' }, hint: MERGE_HINT,
+    });
+    // F0 -> D2 (newer): F0, F1 form a chain; F1 -> D1 does not.
+    expect(clickCommit(nonLinear, { kind: 'commit', sha: 'F0' }, 'D2', true)).toEqual({
+      selection: { kind: 'range', shas: ['F1', 'F0'] }, hint: MERGE_HINT,
+    });
+    // D1 -> D2 is a real chain.
+    expect(clickCommit(nonLinear, { kind: 'commit', sha: 'D1' }, 'D2', true)).toEqual({
+      selection: { kind: 'range', shas: ['D2', 'D1'] }, hint: null,
+    });
+  });
+
   it('ignores an unknown sha', () => {
     const cur: Selection = { kind: 'commit', sha: 'c2' };
     expect(clickCommit(commits, cur, 'nope', false)).toEqual({ selection: cur, hint: null });
@@ -100,6 +120,13 @@ describe('URL mapping', () => {
     expect(selectionFromUrl(commits, ['c3', 'zzz'])).toEqual(ALL);
     expect(selectionFromUrl(commits, ['c5', 'M4', 'c3'])).toEqual(ALL);
     expect(selectionFromUrl(commits, ['c3', 'c1'])).toEqual(ALL);
+  });
+
+  it('falls back to all for adjacent rows that are not a first-parent chain', () => {
+    expect(selectionFromUrl(nonLinear, ['D1', 'F1'])).toEqual(ALL);
+    expect(selectionFromUrl(nonLinear, ['D2', 'D1', 'F1', 'F0'])).toEqual(ALL);
+    expect(selectionFromUrl(nonLinear, ['D2', 'D1'])).toEqual({ kind: 'range', shas: ['D2', 'D1'] });
+    expect(selectionFromUrl(nonLinear, ['F1', 'F0'])).toEqual({ kind: 'range', shas: ['F1', 'F0'] });
   });
 
   it('maps a selection back to SHAs', () => {

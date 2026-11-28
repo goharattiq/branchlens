@@ -216,6 +216,26 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     return d;
   }
 
+  /**
+   * A range diff `from^..to` is only the user's own work when fromSha..to is one straight first-parent chain:
+   * fromSha must be an ancestor of `to`, and walking first parents must reach every commit in the range (no
+   * merge brought in other history). Otherwise the diff would show another branch's changes as theirs.
+   */
+  async function assertFirstParentChain(r: Repo, fromSha: string, parent: string, to: string): Promise<void> {
+    const notChain = () => badParams('fromCommit..toCommit is not a straight first-parent chain of commits');
+    try {
+      await r.git(['merge-base', '--is-ancestor', fromSha, to]);
+    } catch (e) {
+      if (isGitFailed(e)) throw notChain();
+      throw e;
+    }
+    const spec = parent === EMPTY_TREE ? [to] : [`${parent}..${to}`]; // root commit: everything up to `to`
+    const count = async (extra: string[]) =>
+      Number((await r.git(['rev-list', '--count', ...extra, ...spec, '--'])).stdout.toString('utf8').trim());
+    const [all, firstParent] = await Promise.all([count([]), count(['--first-parent'])]);
+    if (all !== firstParent) throw notChain();
+  }
+
   function roots(cfg: HostConfig): string[] {
     return [...cfg.roots];
   }
@@ -346,6 +366,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       } catch (e) {
         if (!isGitFailed(e)) throw e; // no parent: a root commit
       }
+      await assertFirstParentChain(r, fromSha, from, to);
       return { files: await listFiles(r, [from, to]), from, to };
     },
 

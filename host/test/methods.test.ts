@@ -309,6 +309,71 @@ describe('commitRangeSummary', () => {
   });
 });
 
+describe('commitRangeSummary: only straight first-parent chains', () => {
+  let r2: TestRepo;
+  let dir2: string;
+  let h2: Handlers;
+  const s: Record<string, string> = {};
+
+  beforeAll(async () => {
+    r2 = await makeRepo();
+    dir2 = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-chain-')));
+    saveConfig(join(dir2, 'config.json'), { roots: [realpathSync(r2.dir)], gitPath: 'git' });
+    h2 = createHandlers({ configFile: join(dir2, 'config.json') });
+    const { git, write, commit } = r2;
+    write('b.txt', 'b\n');
+    s.B = commit('B');
+    git('branch', 'main');
+    git('checkout', '-q', '-b', 'feature');
+    write('f0.txt', 'f0\n');
+    s.F0 = commit('F0');
+    write('f1.txt', 'f1\n');
+    s.F1 = commit('F1');
+    git('checkout', '-q', 'develop');
+    write('d1.txt', 'd1\n');
+    s.D1 = commit('D1');
+    write('d2.txt', 'd2\n');
+    s.D2 = commit('D2');
+    git('checkout', '-q', 'feature');
+    git('merge', '-q', '--no-ff', '-m', 'M', 'develop');
+    s.M = git('rev-parse', 'HEAD').trim();
+    write('f3.txt', 'f3\n');
+    s.F3 = commit('F3');
+  });
+  afterAll(() => {
+    rmSync(r2.dir, { recursive: true, force: true });
+    rmSync(dir2, { recursive: true, force: true });
+  });
+
+  const id = () => join(realpathSync(r2.dir), '.git');
+  const range = (from: string, to: string) => h2.commitRangeSummary({ repo: id(), fromCommit: s[from], toCommit: s[to] });
+
+  it('topo order puts the merged-in commits next to the branch\'s own, with no merge row between D1 and F1', async () => {
+    const sum = (await h2.compareSummary({ repo: id(), base: 'main', compare: 'feature' })) as CompareSummary;
+    expect(sum.commits.map((c) => c.subject)).toEqual(['F3', 'M', 'D2', 'D1', 'F1', 'F0']);
+  });
+
+  it('rejects adjacent rows that are not parent and child (D1..F1) with BAD_PARAMS', async () => {
+    expect(await code(range('D1', 'F1'))).toBe('BAD_PARAMS');
+  });
+
+  it('rejects a range whose history passes through a merge', async () => {
+    expect(await code(range('F0', 'F3'))).toBe('BAD_PARAMS');
+    expect(await code(range('D2', 'F3'))).toBe('BAD_PARAMS');
+    expect(await code(range('B', 'F3'))).toBe('BAD_PARAMS'); // root commit as the oldest
+    expect(await code(range('M', 'M'))).toBe('BAD_PARAMS'); // a merge on its own is shown via mergeCommitDiff
+  });
+
+  it('accepts straight chains, including from a root commit', async () => {
+    const paths = async (from: string, to: string) =>
+      ((await range(from, to)) as { files: FileChange[] }).files.map((f) => f.path).sort();
+    expect(await paths('F0', 'F1')).toEqual(['f0.txt', 'f1.txt']);
+    expect(await paths('D1', 'D2')).toEqual(['d1.txt', 'd2.txt']);
+    expect(await paths('F3', 'F3')).toEqual(['f3.txt']);
+    expect(await paths('B', 'F1')).toEqual(['b.txt', 'f0.txt', 'f1.txt']);
+  });
+});
+
 describe('mergeCommitDiff', () => {
   it('shows only the manual conflict resolution', async () => {
     const r = (await h.mergeCommitDiff({ repo: repoId, commit: merge })) as { files: FileChange[] };

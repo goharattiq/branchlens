@@ -40,11 +40,11 @@ const file = (path: string, blob = '2'): FileChange => ({
   path, oldPath: null, status: 'M', additions: 1, deletions: 1, oldBlob: '1'.repeat(40), newBlob: blob.repeat(40),
 });
 
-// Newest first.
-const c5 = commit('c5');
-const m4 = commit('a4', { subject: 'Merge develop into feature', isMerge: true, parents: [sha('x'), sha('y')] });
-const c3 = commit('c3', { body: 'The long explanation.\nSecond line.' });
-const c2 = commit('c2');
+// Newest first, a straight first-parent chain (the merge's second parent is off the list).
+const c5 = commit('c5', { parents: [sha('a4')] });
+const m4 = commit('a4', { subject: 'Merge develop into feature', isMerge: true, parents: [sha('c3'), sha('y')] });
+const c3 = commit('c3', { body: 'The long explanation.\nSecond line.', parents: [sha('c2')] });
+const c2 = commit('c2', { parents: [sha('c1')] });
 const c1 = commit('c1', { subject: '<b>bold</b> subject' });
 const summary: CompareSummary = {
   mergeBase: sha('mb'), baseSha: sha('b'), compareSha: sha('cc'),
