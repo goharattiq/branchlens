@@ -134,8 +134,23 @@ describe('isValidPattern', () => {
     expect(isValidPattern('!keep.js')).toBe(false);
   });
 
+  it('rejects a leading # (a gitignore comment that would never match)', () => {
+    expect(isValidPattern('#notes')).toBe(false);
+    expect(isValidPattern('  #notes')).toBe(false);
+    expect(isValidPattern('\\#notes')).toBe(true);
+  });
+
   it('accepts ordinary patterns', () => {
     expect(isValidPattern('*.map')).toBe(true);
     expect(isValidPattern('dist/')).toBe(true);
+  });
+});
+
+describe('padded patterns', () => {
+  it('matchSkip and countMatches use the same trimmed pattern that validation accepted', () => {
+    const padded = ' *.map ';
+    expect(isValidPattern(padded)).toBe(true);
+    expect(matchSkip(file('a.map'), [{ pattern: padded, level: 'global' }])).not.toBeNull();
+    expect(countMatches(padded, [file('a.map'), file('b.js')])).toBe(1);
   });
 });

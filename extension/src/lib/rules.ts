@@ -23,7 +23,9 @@ export interface EffectiveRule {
 const matcherCache = new Map<string, Ignore>();
 
 /** Returns a compiled matcher for a valid pattern, or null if the pattern is invalid. */
-function matcherFor(pattern: string): Ignore | null {
+function matcherFor(raw: string): Ignore | null {
+  // Validation trims, so matching must compile the very same string.
+  const pattern = raw.trim();
   const cached = matcherCache.get(pattern);
   if (cached) return cached;
   if (!isValidPattern(pattern)) return null;
@@ -36,11 +38,14 @@ function matcherFor(pattern: string): Ignore | null {
   }
 }
 
-/** Negation (leading `!`), empty and whitespace-only patterns are unsupported in v1. */
+/**
+ * Negation (leading `!`), comments (leading `#`, inert in gitignore), empty and whitespace-only
+ * patterns are unsupported in v1.
+ */
 export function isValidPattern(p: string): boolean {
   const trimmed = p.trim();
   if (trimmed.length === 0) return false;
-  if (trimmed.startsWith('!')) return false;
+  if (trimmed.startsWith('!') || trimmed.startsWith('#')) return false;
   try {
     ignore().add(trimmed).ignores('probe');
     return true;

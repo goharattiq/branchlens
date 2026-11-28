@@ -1,0 +1,368 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, waitFor, within, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { FileChange, Repo } from '../../shared/types';
+
+const host = vi.hoisted(() => ({ call: vi.fn() }));
+vi.mock('../src/lib/hostClient', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/hostClient')>();
+  return { ...actual, hostClient: { call: (...a: unknown[]) => host.call(...a) } };
+});
+
+import { Options } from '../src/options/Options';
+import { RpcError } from '../src/lib/hostClient';
+import { DEFAULT_GLOBAL_RULES } from '../src/lib/rules';
+
+const repo = (name: string): Repo => ({
+  id: `/p/${name}/.git`, path: `/p/${name}`, root: '/p', displayName: name, worktrees: [],
+});
+const alpha = repo('alpha');
+const beta = repo('beta');
+const file = (path: string): FileChange => ({
+  path, oldPath: null, status: 'M', additions: 1, deletions: 0, oldBlob: '1'.repeat(40), newBlob: '2'.repeat(40),
+});
+
+const INVALID = "Patterns can't be empty, start with ! or start with #";
+
+type Listener = (c: Record<string, { newValue?: unknown }>, area: string) => void;
+let local: Record<string, unknown>;
+let session: Record<string, unknown>;
+let listeners: Listener[];
+let roots: string[];
+
+function installChrome(initial: { local?: Record<string, unknown>; session?: Record<string, unknown> } = {}) {
+  local = { ...initial.local };
+  session = { ...initial.session };
+  listeners = [];
+  const area = (store: () => Record<string, unknown>, name: string) => ({
+    get: async (key: string) => (key in store() ? { [key]: structuredClone(store()[key]) } : {}),
+    set: async (items: Record<string, unknown>) => {
+      Object.assign(store(), structuredClone(items));
+      const changes = Object.fromEntries(Object.entries(items).map(([k, v]) => [k, { newValue: v }]));
+      act(() => { listeners.forEach((l) => l(changes, name)); });
+    },
+  });
+  (globalThis as any).chrome = {
+    storage: {
+      local: area(() => local, 'local'),
+      session: area(() => session, 'session'),
+      onChanged: {
+        addListener: (l: Listener) => { listeners.push(l); },
+        removeListener: (l: Listener) => { listeners = listeners.filter((x) => x !== l); },
+      },
+    },
+  };
+}
+
+type Handler = (params: any) => unknown;
+function setupHost(over: Record<string, Handler> = {}) {
+  roots = ['/Users/me/projects'];
+  const handlers: Record<string, Handler> = {
+    getRoots: () => [...roots],
+    addRoot: ({ path }) => { roots = [...roots, path]; return [...roots]; },
+    removeRoot: ({ path }) => { roots = roots.filter((r) => r !== path); return [...roots]; },
+    discoverRepos: () => [alpha, beta],
+    ...over,
+  };
+  host.call.mockImplementation(async (method: string, params: unknown) => {
+    const h = handlers[method];
+    if (!h) throw new Error(`unexpected host call ${method}`);
+    return h(params);
+  });
+}
+
+const calls = () => host.call.mock.calls.map((c) => c[0] as string);
+
+beforeEach(() => {
+  installChrome();
+  host.call.mockReset();
+  setupHost();
+});
+afterEach(cleanup);
+
+const section = (name: string) => screen.getByRole('heading', { name }).closest('section') as HTMLElement;
+const rulesSection = () => section('Skip rules');
+const ruleRow = (pattern: string) => within(rulesSection()).getByText(pattern, { selector: 'li code' }).closest('li') as HTMLElement;
+
+async function renderOptions() {
+  render(<Options />);
+  await screen.findByText('/Users/me/projects');
+  await within(rulesSection()).findByRole('tab', { name: 'alpha' });
+}
+
+describe('Options: Project folders', () => {
+  it('shows the roots from getRoots under the exact headings', async () => {
+    await renderOptions();
+    expect(screen.getByRole('heading', { name: 'Project folders' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Repos' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Skip rules' })).toBeTruthy();
+    expect(within(section('Project folders')).getByText('/Users/me/projects')).toBeTruthy();
+  });
+
+  it('adding ~/code calls addRoot, then discoverRepos, and lists the new folder', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    host.call.mockClear();
+    const folders = section('Project folders');
+    await user.type(within(folders).getByRole('textbox', { name: 'Folder path' }), '~/code');
+    await user.click(within(folders).getByRole('button', { name: 'Add' }));
+    await within(folders).findByText('~/code');
+    expect(calls()).toEqual(['addRoot', 'discoverRepos']);
+    expect(host.call.mock.calls[0][1]).toEqual({ path: '~/code' });
+    expect((within(folders).getByRole('textbox', { name: 'Folder path' }) as HTMLInputElement).value).toBe('');
+  });
+
+  it('removing a root calls removeRoot, then discoverRepos', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    host.call.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Remove /Users/me/projects' }));
+    await waitFor(() => expect(screen.queryByText('/Users/me/projects')).toBeNull());
+    expect(calls()).toEqual(['removeRoot', 'discoverRepos']);
+  });
+
+  it('Rescan calls discoverRepos and refreshes the repo list', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    host.call.mockClear();
+    setupHost({ discoverRepos: () => [alpha, beta, repo('gamma')] });
+    await user.click(within(section('Project folders')).getByRole('button', { name: 'Rescan' }));
+    await within(rulesSection()).findByRole('tab', { name: 'gamma' });
+    expect(calls()).toEqual(['discoverRepos']);
+  });
+
+  it('shows host errors inline and skips the rescan when the change failed', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    setupHost({ addRoot: () => { throw new RpcError('NOT_IN_ROOTS', 'No such folder'); } });
+    host.call.mockClear();
+    const folders = section('Project folders');
+    await user.type(within(folders).getByRole('textbox', { name: 'Folder path' }), '/nope');
+    await user.click(within(folders).getByRole('button', { name: 'Add' }));
+    expect((await within(folders).findByRole('alert')).textContent).toContain('No such folder');
+    expect(calls()).toEqual(['addRoot']);
+  });
+
+  it('shows a failure to load the roots inline', async () => {
+    setupHost({ getRoots: () => { throw new RpcError('GIT_FAILED', 'Native host unavailable: not found'); } });
+    render(<Options />);
+    expect((await within(section('Project folders')).findByRole('alert')).textContent)
+      .toContain('Native host unavailable');
+  });
+});
+
+describe('Options: Repos', () => {
+  it('lists discovered repos, all shown by default', async () => {
+    await renderOptions();
+    const alphaBox = within(section('Repos')).getByRole('checkbox', { name: /alpha/ }) as HTMLInputElement;
+    expect(alphaBox.checked).toBe(true);
+    expect((within(section('Repos')).getByRole('checkbox', { name: /beta/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('hiding a repo writes its id to hiddenRepos; showing it again removes it', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    const box = within(section('Repos')).getByRole('checkbox', { name: /alpha/ }) as HTMLInputElement;
+    await user.click(box);
+    await waitFor(() => expect(local.hiddenRepos).toEqual([alpha.id]));
+    expect(box.checked).toBe(false);
+    await user.click(box);
+    await waitFor(() => expect(local.hiddenRepos).toEqual([]));
+  });
+
+  it('reflects hidden repos already stored', async () => {
+    installChrome({ local: { hiddenRepos: [beta.id] } });
+    await renderOptions();
+    expect((within(section('Repos')).getByRole('checkbox', { name: /beta/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('shows cached repos while the scan is still running', async () => {
+    installChrome({ local: { repoCache: { repos: [alpha], scannedAt: 1 } } });
+    setupHost({ discoverRepos: () => new Promise(() => {}) });
+    render(<Options />);
+    expect(await within(section('Repos')).findByRole('checkbox', { name: /alpha/ })).toBeTruthy();
+    expect(within(rulesSection()).getByRole('tab', { name: 'alpha' })).toBeTruthy();
+  });
+
+  it('reports a failed scan inline', async () => {
+    setupHost({ discoverRepos: () => { throw new RpcError('GIT_FAILED', 'scan blew up'); } });
+    render(<Options />);
+    expect((await within(section('Project folders')).findByRole('alert')).textContent).toContain('scan blew up');
+  });
+});
+
+describe('Options: Skip rules (Global)', () => {
+  it('lists the 11 defaults when rulesGlobal was never set', async () => {
+    await renderOptions();
+    const items = within(rulesSection()).getAllByRole('listitem');
+    expect(items.map((li) => within(li).getByText(/./, { selector: 'code' }).textContent)).toEqual(DEFAULT_GLOBAL_RULES);
+    expect(items).toHaveLength(11);
+  });
+
+  it('deleting a rule writes rulesGlobal with the other 10', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Delete *.map' }));
+    await waitFor(() => expect(local.rulesGlobal).toEqual(DEFAULT_GLOBAL_RULES.filter((r) => r !== '*.map')));
+    expect((local.rulesGlobal as string[]).length).toBe(10);
+    expect(within(rulesSection()).queryByText('*.map', { selector: 'code' })).toBeNull();
+  });
+
+  it('adds a valid pattern after the existing rules', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.type(within(rulesSection()).getByRole('textbox', { name: 'New pattern' }), '  *.snap ');
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Add rule' }));
+    await waitFor(() => expect(local.rulesGlobal).toEqual([...DEFAULT_GLOBAL_RULES, '*.snap']));
+    expect(ruleRow('*.snap')).toBeTruthy();
+  });
+
+  it.each(['!foo', '#foo', '   '])('rejects %j with an inline error and saves nothing', async (bad) => {
+    const user = userEvent.setup();
+    await renderOptions();
+    const input = within(rulesSection()).getByRole('textbox', { name: 'New pattern' });
+    await user.type(input, bad);
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Add rule' }));
+    expect((await within(rulesSection()).findByRole('alert')).textContent).toBe(INVALID);
+    expect(local.rulesGlobal).toBeUndefined();
+    expect(within(rulesSection()).getAllByRole('listitem')).toHaveLength(11);
+  });
+
+  it('does not add a duplicate', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.type(within(rulesSection()).getByRole('textbox', { name: 'New pattern' }), '*.map');
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Add rule' }));
+    expect((await within(rulesSection()).findByRole('alert')).textContent).toBe('That pattern is already in the list');
+    expect(local.rulesGlobal).toBeUndefined();
+  });
+
+  it('edits a rule in place', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Edit *.map' }));
+    const input = within(rulesSection()).getByRole('textbox', { name: 'Pattern' });
+    await user.clear(input);
+    await user.type(input, '*.snap');
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Save' }));
+    const expected = DEFAULT_GLOBAL_RULES.map((r) => (r === '*.map' ? '*.snap' : r));
+    await waitFor(() => expect(local.rulesGlobal).toEqual(expected));
+    expect(ruleRow('*.snap')).toBeTruthy();
+  });
+
+  it('refuses to save an edit to an invalid pattern', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Edit *.map' }));
+    const input = within(rulesSection()).getByRole('textbox', { name: 'Pattern' });
+    await user.clear(input);
+    await user.type(input, '!x');
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Save' }));
+    expect((await within(rulesSection()).findByRole('alert')).textContent).toBe(INVALID);
+    expect(local.rulesGlobal).toBeUndefined();
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Cancel' }));
+    expect(within(rulesSection()).queryByRole('textbox', { name: 'Pattern' })).toBeNull();
+    expect(ruleRow('*.map')).toBeTruthy();
+  });
+
+  it('Restore defaults writes rulesGlobal = null and brings the defaults back', async () => {
+    const user = userEvent.setup();
+    installChrome({ local: { rulesGlobal: ['only.txt'] } });
+    await renderOptions();
+    expect(within(rulesSection()).getAllByRole('listitem')).toHaveLength(1);
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Restore defaults' }));
+    await waitFor(() => expect(local.rulesGlobal).toBeNull());
+    expect(within(rulesSection()).getAllByRole('listitem')).toHaveLength(11);
+  });
+
+  it('shows a failed save inline', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    (globalThis as any).chrome.storage.local.set = async () => { throw new Error('quota exceeded'); };
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Delete *.map' }));
+    expect((await within(rulesSection()).findByRole('alert')).textContent).toContain('quota exceeded');
+    expect(ruleRow('*.map')).toBeTruthy();
+  });
+});
+
+describe('Options: match counts', () => {
+  const current = { repoId: alpha.id, files: [file('package-lock.json'), file('a.min.js'), file('src/x.ts')] };
+
+  it('shows how many files each rule matches in the open comparison', async () => {
+    installChrome({ session: { currentFiles: current } });
+    await renderOptions();
+    await waitFor(() => expect(within(ruleRow('*.min.js')).getByText('1 file')).toBeTruthy());
+    expect(within(ruleRow('package-lock.json')).getByText('1 file')).toBeTruthy();
+    expect(within(ruleRow('*.map')).getByText('0 files')).toBeTruthy();
+  });
+
+  it('pluralises', async () => {
+    installChrome({ session: { currentFiles: { repoId: alpha.id, files: [file('a.map'), file('b/c.map')] } } });
+    await renderOptions();
+    expect(await within(ruleRow('*.map')).findByText('2 files')).toBeTruthy();
+  });
+
+  it('hides the counts when nothing is open in the review tab', async () => {
+    await renderOptions();
+    expect(within(rulesSection()).queryByText(/^\d+ files?$/)).toBeNull();
+  });
+
+  it('updates live when the review tab publishes a new comparison', async () => {
+    await renderOptions();
+    expect(within(rulesSection()).queryByText(/^\d+ files?$/)).toBeNull();
+    await act(async () => {
+      await (globalThis as any).chrome.storage.session.set({ currentFiles: current });
+    });
+    expect(await within(ruleRow('*.min.js')).findByText('1 file')).toBeTruthy();
+  });
+
+  it('counts a repo tab only against that repo\'s comparison', async () => {
+    const user = userEvent.setup();
+    installChrome({ local: { rulesRepo: { [alpha.id]: ['src/**'], [beta.id]: ['src/**'] } }, session: { currentFiles: current } });
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('tab', { name: 'alpha' }));
+    expect(await within(ruleRow('src/**')).findByText('1 file')).toBeTruthy();
+    await user.click(within(rulesSection()).getByRole('tab', { name: 'beta' }));
+    expect(within(ruleRow('src/**')).queryByText(/files?$/)).toBeNull();
+  });
+});
+
+describe('Options: Skip rules (repo tabs)', () => {
+  it('has a Global tab and one tab per repo, labelled by display name', async () => {
+    await renderOptions();
+    expect(within(rulesSection()).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Global', 'alpha', 'beta']);
+    expect(within(rulesSection()).getByRole('tab', { name: 'Global' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('adds migrations/** to rulesRepo[repoId] without touching global rules', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('tab', { name: 'alpha' }));
+    expect(within(rulesSection()).queryAllByRole('listitem')).toHaveLength(0);
+    expect(within(rulesSection()).queryByRole('button', { name: 'Restore defaults' })).toBeNull();
+    await user.type(within(rulesSection()).getByRole('textbox', { name: 'New pattern' }), 'migrations/**');
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Add rule' }));
+    await waitFor(() => expect(local.rulesRepo).toEqual({ [alpha.id]: ['migrations/**'] }));
+    expect(local.rulesGlobal).toBeUndefined();
+    expect(ruleRow('migrations/**')).toBeTruthy();
+  });
+
+  it('deleting the last repo rule drops that repo key and keeps the others', async () => {
+    const user = userEvent.setup();
+    installChrome({ local: { rulesRepo: { [alpha.id]: ['a/**'], [beta.id]: ['b/**'] } } });
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('tab', { name: 'alpha' }));
+    await user.click(within(rulesSection()).getByRole('button', { name: 'Delete a/**' }));
+    await waitFor(() => expect(local.rulesRepo).toEqual({ [beta.id]: ['b/**'] }));
+  });
+
+  it('follows rules added elsewhere (the review tab quick action)', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.click(within(rulesSection()).getByRole('tab', { name: 'alpha' }));
+    await act(async () => {
+      await (globalThis as any).chrome.storage.local.set({ rulesRepo: { [alpha.id]: ['gen/**'] } });
+    });
+    expect(ruleRow('gen/**')).toBeTruthy();
+  });
+});

@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { CompareSummary, FileChange } from '../../../shared/types';
 import { selectionKey } from '../lib/commitSelection';
+import { publishCurrentFiles } from '../lib/currentFiles';
 import { FilesTab } from './FilesTab';
 import type { Progress } from './Header';
 import { SelectionBanner } from './CommitsTab';
@@ -25,7 +26,14 @@ export function FilesPane({ summary, repoId, base, compare, view, onProgress }: 
   const branchBlobs = useMemo(() => new Map(summary.files.map((f) => [f.path, f.newBlob])), [summary.files]);
   const viewedBlobFor = useMemo(() => (f: FileChange) => branchBlobs.get(f.path) ?? null, [branchBlobs]);
 
-  if (selection.kind === 'all' || !data) {
+  const fullBranch = selection.kind === 'all' || !data;
+
+  // Options shows per-rule match counts against whatever comparison is open here.
+  useEffect(() => {
+    if (fullBranch) void publishCurrentFiles(repoId, summary.files);
+  }, [fullBranch, repoId, summary.files]);
+
+  if (fullBranch) {
     return (
       <FilesTab
         key="all" files={summary.files} from={summary.mergeBase} to={summary.compareSha}

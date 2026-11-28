@@ -86,6 +86,8 @@ export interface FileTreeProps {
   stateFor(file: FileChange): TreeFileState;
   activePath: string | null;
   onSelect(path: string): void;
+  /** Extra controls rendered beside each file row (the `⋯` menu). */
+  renderActions?(file: FileChange): React.ReactNode;
 }
 
 function Nodes({ nodes, depth, collapsed, toggle, ...rest }: FileTreeProps & {
@@ -117,7 +119,10 @@ function Nodes({ nodes, depth, collapsed, toggle, ...rest }: FileTreeProps & {
         const file = node.file!;
         const state = rest.stateFor(file);
         return (
-          <li key={`f:${file.path}`} role="treeitem" aria-selected={rest.activePath === file.path}>
+          <li
+            key={`f:${file.path}`} role="treeitem" aria-selected={rest.activePath === file.path}
+            className="tree-file-item"
+          >
             <button
               type="button"
               className={`tree-row tree-file${rest.activePath === file.path ? ' active' : ''}`}
@@ -132,6 +137,7 @@ function Nodes({ nodes, depth, collapsed, toggle, ...rest }: FileTreeProps & {
               <span className="tree-name">{renameLabel(file)}</span>
               <span className={`tree-icon icon-${state}`} role="img" aria-label={state}>{ICON[state]}</span>
             </button>
+            {rest.renderActions?.(file)}
           </li>
         );
       })}

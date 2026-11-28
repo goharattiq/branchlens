@@ -1,3 +1,6 @@
 import { createRoot } from 'react-dom/client';
+import '../review/styles.css';
+import './options.css';
+import { Options } from './Options';
 
-createRoot(document.getElementById('root')!).render(<div>Options</div>);
+createRoot(document.getElementById('root')!).render(<Options />);

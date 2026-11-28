@@ -4,6 +4,7 @@ import { effectiveRules, matchSkip } from '../lib/rules';
 import { storage } from '../lib/storage';
 import { markViewed, progress, unmarkViewed, viewedKey, viewedStateFor, type ViewedState } from '../lib/viewed';
 import { DiffCard } from './DiffCard';
+import { FileMenu } from './FileMenu';
 import { buildTree, FileTree, filterFiles, type TreeFileState } from './FileTree';
 import type { Progress } from './Header';
 import { ShortcutHelp } from './ShortcutHelp';
@@ -201,7 +202,10 @@ export function FilesTab(props: FilesTabProps) {
           aria-label="Filter files" ref={filterInput} value={query} onChange={(e) => setQuery(e.target.value)}
         />
         <nav className="file-tree" aria-label="File tree">
-          <FileTree nodes={tree} stateFor={treeState} activePath={active} onSelect={select} />
+          <FileTree
+            nodes={tree} stateFor={treeState} activePath={active} onSelect={select}
+            renderActions={(f) => <FileMenu repoId={repoId} path={f.path} />}
+          />
         </nav>
       </aside>
       <div className="files-cards">

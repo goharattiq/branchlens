@@ -100,6 +100,9 @@ export function Header(p: HeaderProps) {
           onClick={() => p.onTab('files')}
         >{`Files changed${filesCount}`}</button>
         <span className="header-spacer" />
+        <button type="button" className="button" onClick={() => void chrome.runtime.openOptionsPage()}>
+          Settings
+        </button>
         {p.progress && (
           <span className="header-progress">
             <span>{`${p.progress.viewed}/${p.progress.total} viewed`}</span>

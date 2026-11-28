@@ -204,6 +204,30 @@ code {
 .tree-icon { flex: none; font-size: 12px; color: var(--fg-muted); }
 .tree-icon.icon-viewed { color: var(--success); }
 .tree-file[data-skipped="true"] { opacity: 0.55; }
+.tree-file-item { position: relative; }
+.tree-file-item .tree-file { padding-right: 28px; }
+.file-menu-button {
+  position: absolute; top: 1px; right: 2px; width: 24px; height: 24px; padding: 0;
+  font: inherit; line-height: 1; color: var(--fg-muted); background: transparent;
+  border: 0; border-radius: var(--radius); cursor: pointer; opacity: 0;
+}
+.tree-file-item:hover .file-menu-button, .tree-file-item:focus-within .file-menu-button,
+.file-menu-button[aria-expanded="true"] { opacity: 1; }
+.file-menu-button:hover { background: var(--bg-hover); color: var(--fg); }
+.file-menu-popup {
+  position: absolute; top: 26px; right: 2px; z-index: 20; min-width: 190px; padding: 4px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.file-menu-item {
+  display: block; width: 100%; padding: 4px 8px; font: inherit; text-align: left; color: var(--fg);
+  background: transparent; border: 0; border-radius: 4px; cursor: pointer;
+}
+.file-menu-item:hover, .file-menu-item:focus-visible { background: var(--accent); color: var(--accent-fg); }
+.file-menu-form { display: grid; gap: 6px; padding: 4px 8px 8px; }
+.file-menu-form .text-input { width: 100%; }
+.file-menu-actions { display: flex; gap: 6px; }
+.file-menu-error { margin: 0; color: var(--danger-fg); font-size: 12px; }
 
 .files-cards { min-width: 0; padding: 12px 16px; }
 .files-empty { color: var(--fg-muted); padding: 16px 0; }
