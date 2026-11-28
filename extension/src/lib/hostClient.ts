@@ -48,8 +48,14 @@ export class HostClient {
     });
   }
 
+  getStatus(): HostStatus | null {
+    return this.status;
+  }
+
+  /** Subscribes to status changes; a known current status is replayed to the new subscriber at once. */
   onStatus(cb: (s: HostStatus) => void): () => void {
     this.listeners.add(cb);
+    if (this.status !== null) cb(this.status);
     return () => { this.listeners.delete(cb); };
   }
 

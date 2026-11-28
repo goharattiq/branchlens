@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
+import { hostClient, RpcError } from '../lib/hostClient';
+import { storage } from '../lib/storage';
+import { pruneViewed } from '../lib/viewed';
+import type { UrlState } from '../lib/urlState';
+
+/** A value tagged with the request key it belongs to, so a stale answer is never shown for a newer key. */
+interface Keyed<T> { key: string; value: T }
+const forKey = <T,>(k: Keyed<T> | null, key: string): T | null => (k && k.key === key ? k.value : null);
+
+function toRpcError(e: unknown): RpcError {
+  return e instanceof RpcError ? e : new RpcError('GIT_FAILED', e instanceof Error ? e.message : String(e));
+}
+
+export interface ReviewData {
+  /** Discovered repos, minus hidden ones. */
+  repos: Repo[];
+  currentRepo: Repo | null;
+  branches: BranchList | null;
+  summary: CompareSummary | null;
+  mergeBase: string | null;
+  loading: boolean;
+  /** Failure of the repo scan (only when there is nothing to show), branch listing or comparison. */
+  error: RpcError | null;
+  /** True until the first background repo scan settles. */
+  discovering: boolean;
+  fetching: boolean;
+  fetchError: RpcError | null;
+  /** Reload branches and the comparison. */
+  refresh(): void;
+  /** `git fetch --prune`, then reload. A failure lands in `fetchError` and does not disturb the review. */
+  fetchRemote(): Promise<void>;
+  /** Rediscover repos under the project folders, then reload. */
+  rescan(): Promise<void>;
+}
+
+export function useReviewData(state: UrlState): ReviewData {
+  const { repo, base, compare } = state;
+  const [allRepos, setAllRepos] = useState<Repo[]>([]);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(true);
+  const [discoverError, setDiscoverError] = useState<RpcError | null>(null);
+  const [reload, setReload] = useState(0);
+  const [branchesRes, setBranchesRes] = useState<Keyed<BranchList> | null>(null);
+  const [branchesErr, setBranchesErr] = useState<Keyed<RpcError> | null>(null);
+  const [summaryRes, setSummaryRes] = useState<Keyed<CompareSummary> | null>(null);
+  const [summaryErr, setSummaryErr] = useState<Keyed<RpcError> | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [fetchErr, setFetchErr] = useState<Keyed<RpcError> | null>(null);
+
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
+
+  const discover = useCallback(async () => {
+    setDiscovering(true);
+    try {
+      const repos = await hostClient.call<Repo[]>('discoverRepos');
+      setAllRepos(repos);
+      setDiscoverError(null);
+      await storage.set('repoCache', { repos, scannedAt: Date.now() });
+    } catch (e) {
+      setDiscoverError(toRpcError(e));
+    } finally {
+      setDiscovering(false);
+    }
+  }, []);
+
+  // Cached repos first, then a background rescan; switching must never wait on a filesystem walk.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const [cache, hiddenRepos] = await Promise.all([storage.get('repoCache'), storage.get('hiddenRepos')]);
+      if (!alive) return;
+      setHidden(hiddenRepos);
+      // Don't clobber a scan that already finished while the cache was loading.
+      setAllRepos((cur) => (cur.length > 0 ? cur : (cache?.repos ?? [])));
+      await discover();
+    })();
+    const off = storage.onChange('hiddenRepos', setHidden);
+    return () => { alive = false; off(); };
+  }, [discover]);
+
+  const repos = useMemo(
+    () => allRepos.filter((r) => !hidden.includes(r.id) && !hidden.includes(r.path)),
+    [allRepos, hidden],
+  );
+  const currentRepo = useMemo(() => allRepos.find((r) => r.id === repo) ?? null, [allRepos, repo]);
+
+  // Branches for the selected repo.
+  useEffect(() => {
+    if (!repo) return;
+    let alive = true;
+    setBranchesErr(null);
+    hostClient.call<BranchList>('listBranches', { repo }).then(
+      async (list) => {
+        if (!alive) return;
+        setBranchesRes({ key: repo, value: list });
+        try {
+          const store = await storage.get('viewed');
+          const pruned = pruneViewed(store, repo, new Set(list.branches.map((b) => b.name)));
+          if (Object.keys(pruned).length !== Object.keys(store).length) await storage.set('viewed', pruned);
+        } catch { /* pruning is housekeeping; never let it break the page */ }
+      },
+      (e) => { if (alive) setBranchesErr({ key: repo, value: toRpcError(e) }); },
+    );
+    return () => { alive = false; };
+  }, [repo, reload]);
+
+  // The comparison itself.
+  const summaryKey = `${repo}\0${base}\0${compare}`;
+  const wantSummary = !!repo && !!base && !!compare && base !== compare;
+  useEffect(() => {
+    if (!wantSummary) return;
+    let alive = true;
+    setSummaryErr(null);
+    hostClient.call<CompareSummary>('compareSummary', { repo, base, compare }).then(
+      (s) => { if (alive) setSummaryRes({ key: summaryKey, value: s }); },
+      (e) => { if (alive) setSummaryErr({ key: summaryKey, value: toRpcError(e) }); },
+    );
+    return () => { alive = false; };
+  }, [wantSummary, summaryKey, repo, base, compare, reload]);
+
+  const fetchRemote = useCallback(async () => {
+    if (!repo) return;
+    setFetching(true);
+    setFetchErr(null);
+    try {
+      await hostClient.call('fetch', { repo });
+      refresh();
+    } catch (e) {
+      setFetchErr({ key: repo, value: toRpcError(e) });
+    } finally {
+      setFetching(false);
+    }
+  }, [repo, refresh]);
+
+  const rescan = useCallback(async () => {
+    await discover();
+    refresh();
+  }, [discover, refresh]);
+
+  const branches = repo ? forKey(branchesRes, repo) : null;
+  const summary = wantSummary ? forKey(summaryRes, summaryKey) : null;
+  const branchError = repo ? forKey(branchesErr, repo) : null;
+  const summaryError = wantSummary ? forKey(summaryErr, summaryKey) : null;
+  const error = branchError ?? summaryError ?? (allRepos.length === 0 ? discoverError : null);
+  const loading = !error && ((!!repo && !branches) || (wantSummary && !summary));
+
+  return {
+    repos, currentRepo, branches, summary, mergeBase: summary?.mergeBase ?? null,
+    loading, error, discovering, fetching,
+    fetchError: repo ? forKey(fetchErr, repo) : null,
+    refresh, fetchRemote, rescan,
+  };
+}

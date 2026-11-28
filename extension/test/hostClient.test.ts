@@ -143,4 +143,32 @@ describe('HostClient', () => {
     await p;
     expect(cb).not.toHaveBeenCalled();
   });
+  it('exposes the current status via getStatus', async () => {
+    const { client, ports } = makeClient();
+    expect(client.getStatus()).toBeNull();
+    const p = client.call('hostInfo');
+    ports[0].emit({ id: ports[0].posted[0].id, result: 1 });
+    await p;
+    expect(client.getStatus()).toBe('connected');
+    const q = client.call('hostInfo');
+    setLastError('Specified native messaging host not found.');
+    ports[0].drop();
+    await expect(q).rejects.toBeInstanceOf(RpcError);
+    expect(client.getStatus()).toBe('notInstalled');
+  });
+
+  it('replays the known status to a late subscriber, and nothing when none is known', async () => {
+    const { client, ports } = makeClient();
+    const early = vi.fn();
+    client.onStatus(early);
+    expect(early).not.toHaveBeenCalled();
+    const p = client.call('hostInfo');
+    ports[0].emit({ id: ports[0].posted[0].id, result: 1 });
+    await p;
+    const late = vi.fn();
+    client.onStatus(late);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledWith('connected');
+    expect(early).toHaveBeenCalledTimes(1);
+  });
 });

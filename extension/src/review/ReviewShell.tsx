@@ -1,0 +1,74 @@
+import { useState } from 'react';
+import type { RpcError } from '../lib/hostClient';
+import { Header, type Progress } from './Header';
+import { useReviewData } from './useReviewData';
+import { useResolveSelection, useSelection } from './useSelection';
+
+const NOTHING_TO_REVIEW = "Nothing to review — this branch has no commits that aren't on base.";
+
+function ErrorView({ error, onRescan }: { error: RpcError; onRescan(): void }) {
+  if (error.code === 'REPO_NOT_FOUND') {
+    return (
+      <div className="screen">
+        <h2>Repo not found</h2>
+        <p>It may have been moved or deleted.</p>
+        <button type="button" className="button" onClick={onRescan}>Rescan</button>
+      </div>
+    );
+  }
+  if (error.code === 'NO_MERGE_BASE') {
+    return <div className="screen"><p>These branches share no history.</p></div>;
+  }
+  return <div className="screen"><p role="alert">{error.message}</p></div>;
+}
+
+export function ReviewShell() {
+  const sel = useSelection();
+  const { state } = sel;
+  const data = useReviewData(state);
+  useResolveSelection(sel, data.repos, data.branches);
+  // Set by the Files tab (Task 10) once it knows how many files are reviewable and viewed.
+  const [progress] = useState<Progress | null>(null);
+
+  const recent = (state.repo && sel.repoState?.[state.repo]?.recentBranches) || [];
+
+  let body: React.ReactNode;
+  if (data.error) {
+    body = <ErrorView error={data.error} onRescan={() => void data.rescan()} />;
+  } else if (!state.repo) {
+    body = data.discovering
+      ? <div className="screen"><p>Scanning for repositories…</p></div>
+      : (
+        <div className="screen">
+          <p>No git repositories found under your project folders.</p>
+          <button type="button" className="button" onClick={() => void data.rescan()}>Rescan</button>
+        </div>
+      );
+  } else if (data.loading || !data.branches) {
+    body = <div className="screen"><p>Loading…</p></div>;
+  } else if (!state.base) {
+    body = <div className="screen"><p>Pick a base branch to compare against.</p></div>;
+  } else if (state.base === state.compare || (data.summary && data.summary.commits.length === 0)) {
+    body = <div className="screen"><p>{NOTHING_TO_REVIEW}</p></div>;
+  } else {
+    // Tasks 10-12 replace these placeholders with the real tabs.
+    body = (
+      <div className="tab-body" data-testid="tab-body" data-tab={state.tab}>
+        {state.tab === 'commits' ? 'Commits' : 'Files changed'}
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <Header
+        repos={data.repos} repoId={state.repo} base={state.base} compare={state.compare}
+        branches={data.branches} recent={recent} summary={data.summary} tab={state.tab}
+        progress={progress} fetching={data.fetching} fetchError={data.fetchError}
+        onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}
+        onTab={sel.setTab} onFetch={() => void data.fetchRemote()}
+      />
+      <main className="main">{body}</main>
+    </div>
+  );
+}
