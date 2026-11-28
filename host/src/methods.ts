@@ -4,6 +4,7 @@ import type {
   BranchList,
   CompareSummary,
   FileChange,
+  FileContentResult,
   FileDiffResult,
   HostInfo,
   MethodName,
@@ -338,7 +339,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       return diffResult(d, allowLarge, chunk);
     },
 
-    async fileContent(params) {
+    async fileContent(params): Promise<FileContentResult> {
       const p = asParams(params);
       const repoId = reqString(p, 'repo');
       const rev = reqString(p, 'rev');
@@ -346,7 +347,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const r = await openRepo(repoId);
       const sha = await r.ref(rev);
       const size = Number((await r.git(['cat-file', '-s', `${sha}:${path}`])).stdout.toString('utf8').trim());
-      if (size > TOO_LARGE_BYTES) throw new HostError('GIT_FAILED', `File is too large to display (${size} bytes): ${path}`);
+      if (size > TOO_LARGE_BYTES) return { tooLarge: true };
       // cat-file, not show: show runs revision parsing, which reads `a..b` inside the path as a range.
       const out = await r.git(['cat-file', 'blob', `${sha}:${path}`]);
       if (out.stdout.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { binary: true };

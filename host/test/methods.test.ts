@@ -277,6 +277,9 @@ describe('fileContent', () => {
     expect(await h.fileContent({ repo: repoId, rev: c2, path: 'a..develop' })).toEqual({ text: 'DOTDOT\n' });
     expect(await h.fileContent({ repo: repoId, rev: c2, path: 'a' })).toEqual({ text: 'plain\n' });
   });
+  it('reports tooLarge (not an error) for a file over the size limit', async () => {
+    expect(await h.fileContent({ repo: repoId, rev: bigSha, path: 'bigA.txt' })).toEqual({ tooLarge: true });
+  });
   it('fails for a missing file and rejects bad revs', async () => {
     expect(await code(h.fileContent({ repo: repoId, rev: 'develop', path: 'missing.txt' }))).toBe('GIT_FAILED');
     expect(await code(h.fileContent({ repo: repoId, rev: '--foo', path: 'text.txt' }))).toBe('BAD_REF');

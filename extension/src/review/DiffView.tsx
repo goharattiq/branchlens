@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FileChange, FileDiffResult } from '../../../shared/types';
+import type { FileChange, FileContentResult, FileDiffResult } from '../../../shared/types';
 import { parseUnifiedDiff, type Hunk } from '../lib/diffParse';
-import { hostClient, RpcError } from '../lib/hostClient';
+import { hostClient } from '../lib/hostClient';
 import { languageFor } from '../lib/highlight';
 import { applyExpand, buildItems, type Controls, type Expansions, type ExpandDir } from './diffItems';
 import { DiffRows } from './DiffRows';
@@ -19,7 +19,7 @@ export interface DiffViewProps {
 const LARGE_LINES = 1500;
 
 interface Parsed { hunks: Hunk[]; binary: boolean }
-type FileText = { lines: string[] } | { binary: true };
+type FileText = { lines: string[] } | { binary: true } | { tooLarge: true };
 
 /** Parsed diffs per `repo|from|to|path|source`; only successes are kept. */
 const diffCache = new Map<string, Parsed>();
@@ -62,9 +62,10 @@ async function loadContent(repo: string, rev: string, path: string): Promise<Fil
   const key = `${repo}|${rev}|${path}`;
   const hit = contentCache.get(key);
   if (hit) return hit;
-  const r = await hostClient.call<{ text: string } | { binary: true }>('fileContent', { repo, rev, path });
+  const r = await hostClient.call<FileContentResult>('fileContent', { repo, rev, path });
   let out: FileText;
   if ('binary' in r) out = { binary: true };
+  else if ('tooLarge' in r) out = { tooLarge: true };
   else {
     const lines = r.text.split('\n');
     if (lines[lines.length - 1] === '') lines.pop();
@@ -87,7 +88,14 @@ type Content =
   | { kind: 'loading' }
   | { kind: 'ready'; lines: string[] }
   | { kind: 'unavailable' }
-  | { kind: 'failed'; text: string };
+  | { kind: 'failed'; text: string; retry: boolean };
+
+const TOO_LARGE_TO_EXPAND: Content = { kind: 'failed', text: 'File too large to expand', retry: false };
+
+function contentFrom(hit: FileText): Content {
+  if ('lines' in hit) return { kind: 'ready', lines: hit.lines };
+  return 'tooLarge' in hit ? TOO_LARGE_TO_EXPAND : { kind: 'unavailable' };
+}
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -104,10 +112,12 @@ function DiffViewInner(p: DiffViewProps) {
   const contentRev = p.source ? p.source.commit : p.to;
   const [content, setContent] = useState<Content>(() => {
     const hit = contentCache.get(`${repoId}|${contentRev}|${file.path}`);
-    return hit ? ('lines' in hit ? { kind: 'ready', lines: hit.lines } : { kind: 'unavailable' }) : { kind: 'idle' };
+    return hit ? contentFrom(hit) : { kind: 'idle' };
   });
   const alive = useRef(true);
   const fetching = useRef(false);
+  /** The expand that last needed the file, so Retry can repeat it. */
+  const lastExpand = useRef<{ gap: number; dir: ExpandDir } | null>(null);
 
   useEffect(() => {
     alive.current = true;
@@ -143,21 +153,18 @@ function DiffViewInner(p: DiffViewProps) {
     if (!hunks || fetching.current) return;
     let lines = content.kind === 'ready' ? content.lines : null;
     if (!lines) {
+      lastExpand.current = { gap, dir };
       fetching.current = true;
       setContent({ kind: 'loading' });
       try {
         const r = await loadContent(repoId, contentRev, file.path);
         if (!alive.current) return;
-        if ('binary' in r) { setContent({ kind: 'unavailable' }); return; }
+        if (!('lines' in r)) { setContent(contentFrom(r)); return; }
         lines = r.lines;
         setContent({ kind: 'ready', lines });
       } catch (e) {
         if (!alive.current) return;
-        setContent(
-          e instanceof RpcError && e.code === 'GIT_FAILED'
-            ? { kind: 'failed', text: 'File too large to expand' }
-            : { kind: 'failed', text: `Couldn't load file: ${errorMessage(e)}` },
-        );
+        setContent({ kind: 'failed', text: `Couldn't load file: ${errorMessage(e)}`, retry: true });
         return;
       } finally {
         fetching.current = false;
@@ -167,8 +174,12 @@ function DiffViewInner(p: DiffViewProps) {
     setExpansions((cur) => applyExpand(cur, hunks, gap, dir, total));
   }, [hunks, content, repoId, contentRev, file.path]);
 
+  const retryExpand = useCallback(() => {
+    if (lastExpand.current) void expand(lastExpand.current.gap, lastExpand.current.dir);
+  }, [expand]);
+
   const controls: Controls = !canExpand || content.kind === 'unavailable' ? { kind: 'off' }
-    : content.kind === 'failed' ? { kind: 'message', text: content.text }
+    : content.kind === 'failed' ? { kind: 'message', text: content.text, retry: content.retry }
     : { kind: 'on' };
   const items = useMemo(
     () => (hunks ? buildItems(hunks, expansions, content.kind === 'ready' ? content.lines : null, mode, controls) : []),
@@ -207,7 +218,7 @@ function DiffViewInner(p: DiffViewProps) {
     case 'ready':
       if (view.parsed.binary) return <div className="diff-note">Binary file changed</div>;
       if (view.parsed.hunks.length === 0) return <div className="diff-note">No content changes</div>;
-      return <DiffRows items={items} mode={mode} lang={lang} onExpand={expand} />;
+      return <DiffRows items={items} mode={mode} lang={lang} onExpand={expand} onRetry={retryExpand} />;
   }
 }
 

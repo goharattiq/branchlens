@@ -30,9 +30,11 @@ export interface DiffRowsProps {
   mode: 'split' | 'unified';
   lang: string | null;
   onExpand(gap: number, dir: ExpandDir): void;
+  /** Retry button on a `note` that allows it. */
+  onRetry?(): void;
 }
 
-export function DiffRows({ items, mode, lang, onExpand }: DiffRowsProps) {
+export function DiffRows({ items, mode, lang, onExpand, onRetry }: DiffRowsProps) {
   const span = mode === 'split' ? 4 : 3;
   return (
     <table className={`diff-table ${mode === 'split' ? 'diff-split' : 'diff-unified'}`}>
@@ -46,7 +48,14 @@ export function DiffRows({ items, mode, lang, onExpand }: DiffRowsProps) {
             case 'hunk':
               return <tr key={it.key} className="diff-hunk"><td colSpan={span}>{it.header}</td></tr>;
             case 'note':
-              return <tr key={it.key} className="diff-expand"><td colSpan={span}>{it.text}</td></tr>;
+              return (
+                <tr key={it.key} className="diff-expand">
+                  <td colSpan={span}>
+                    {it.text}
+                    {it.retry && onRetry && <> <button type="button" className="button" onClick={onRetry}>Retry</button></>}
+                  </td>
+                </tr>
+              );
             case 'expand':
               return (
                 <tr key={it.key} className="diff-expand">

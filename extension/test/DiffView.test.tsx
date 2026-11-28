@@ -305,17 +305,40 @@ describe('DiffView: expand context', () => {
     expect(screen.queryByText('line26')).toBeNull();
   });
 
-  it('says "File too large to expand" when fileContent fails with GIT_FAILED', async () => {
+  it('says "File too large to expand" when the host reports tooLarge, with no retry', async () => {
     const user = userEvent.setup();
     setup({
       fileDiff: () => ({ kind: 'diff', text: SMALL_GAP, nextChunk: null }),
-      fileContent: () => { throw new RpcError('GIT_FAILED', 'too big'); },
+      fileContent: () => ({ tooLarge: true }),
     });
     renderView();
     await screen.findByText('@@ -1,4 +1,5 @@');
     await user.click(screen.getByRole('button', { name: /expand/i }));
     expect(await screen.findByText('File too large to expand')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /expand/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('shows other fileContent failures with their message and a Retry that loads and expands', async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    setup({
+      fileDiff: () => ({ kind: 'diff', text: SMALL_GAP, nextChunk: null }),
+      fileContent: () => {
+        if (fail) throw new RpcError('GIT_FAILED', 'fatal: bad object');
+        return { text: content(23) };
+      },
+    });
+    renderView();
+    await screen.findByText('@@ -1,4 +1,5 @@');
+    await user.click(screen.getByRole('button', { name: /expand/i }));
+    expect(await screen.findByText("Couldn't load file: fatal: bad object")).toBeTruthy();
+    expect(screen.queryByText('File too large to expand')).toBeNull();
+    fail = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('line6')).toBeTruthy();
+    expect(screen.queryByText(/Couldn't load file/)).toBeNull();
+    expect(calls('fileContent')).toHaveLength(2);
   });
 
   it('has no expand controls for a deleted file and never reads its content', async () => {

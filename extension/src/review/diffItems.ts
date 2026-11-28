@@ -9,7 +9,8 @@ const CONTEXT = 3;
 export interface GapExpansion { top: number; bottom: number }
 export type Expansions = Record<number, GapExpansion>;
 
-export type Controls = { kind: 'on' } | { kind: 'off' } | { kind: 'message'; text: string };
+/** `retry`: the message comes with a Retry button (a failure that may go away, unlike "too large"). */
+export type Controls = { kind: 'on' } | { kind: 'off' } | { kind: 'message'; text: string; retry: boolean };
 export type ExpandDir = 'up' | 'down' | 'all';
 
 export type Item =
@@ -17,7 +18,7 @@ export type Item =
   | { kind: 'line'; key: string; line: DiffLine }
   | { kind: 'pair'; key: string; left: DiffLine | null; right: DiffLine | null }
   | { kind: 'expand'; key: string; gap: number; hidden: number | null; dirs: ExpandDir[] }
-  | { kind: 'note'; key: string; text: string };
+  | { kind: 'note'; key: string; text: string; retry: boolean };
 
 const trailingContext = (h: Hunk) => {
   let n = 0;
@@ -77,7 +78,7 @@ export function buildItems(
         ];
         items.push({ kind: 'expand', key: `x${i}`, gap: i, hidden: known ? remaining : null, dirs });
       } else if (remaining > 0 && controls.kind === 'message') {
-        items.push({ kind: 'note', key: `x${i}`, text: controls.text });
+        items.push({ kind: 'note', key: `x${i}`, text: controls.text, retry: controls.retry });
       }
       for (let k = bottom - 1; k >= 0; k--) pushLine(`g${i}-${gap.toNew - k}`, ctx(gap, gap.toNew - k));
     }
