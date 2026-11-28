@@ -23,6 +23,7 @@ describe('runGit', () => {
     expect(err).toBeInstanceOf(HostError);
     expect(err.code).toBe('GIT_FAILED');
     expect(err.message).toContain('no-such-cmd');
+    expect(err.message).toContain('is not a git command');
   });
 
   it('rejects with GIT_FAILED when the executable does not exist', async () => {
