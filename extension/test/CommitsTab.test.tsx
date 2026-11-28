@@ -188,7 +188,7 @@ describe('Commits tab: selection', () => {
     await screen.findByText('subject c3');
     await user.click(screen.getByText('subject c2'));
     await screen.findByTestId('card-only-in-commit.ts');
-    await user.click(screen.getByRole('button', { name: /Commits/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits/ }));
     expect(row('subject c2').getAttribute('aria-selected')).toBe('true');
     await user.keyboard('{Shift>}');
     await user.click(screen.getByText('subject c3'));
@@ -204,14 +204,14 @@ describe('Commits tab: selection', () => {
     await screen.findByText('subject c3');
     await user.click(screen.getByText('<b>bold</b> subject'));
     await screen.findByTestId('card-only-in-commit.ts');
-    await user.click(screen.getByRole('button', { name: /Commits/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits/ }));
     await user.keyboard('{Shift>}');
     await user.click(screen.getByText('subject c5'));
     await user.keyboard('{/Shift}');
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Showing changes from 3 commits · Show all changes'));
     expect(urlCommits()).toBe(`${c3.sha},${c2.sha},${c1.sha}`);
     expect(screen.getByText(MERGE_HINT)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: /Commits/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits/ }));
     await user.click(screen.getByText('subject c2'));
     await screen.findByText('Showing changes from 1 commit ·');
     expect(screen.queryByText(MERGE_HINT)).toBeNull();
@@ -223,7 +223,7 @@ describe('Commits tab: selection', () => {
     await screen.findByText('subject c3');
     await user.click(screen.getByText('subject c3'));
     await screen.findByTestId('card-only-in-commit.ts');
-    await user.click(screen.getByRole('button', { name: /Commits/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits/ }));
     await user.keyboard('{Shift>}');
     await user.click(screen.getByText('Merge develop into feature'));
     await user.keyboard('{/Shift}');
@@ -300,7 +300,7 @@ describe('Commits tab: selection', () => {
     await screen.findByText('subject c2');
     await user.click(screen.getByText('subject c2'));
     await screen.findByText('Loading…');
-    await user.click(screen.getByRole('button', { name: /Commits/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits/ }));
     await user.click(screen.getByText('subject c3'));
     await waitFor(() => expect(pending[c3.sha]).toBeTruthy());
     pending[c3.sha]({ files: [file('from-c3.ts')], from: 'f', to: 't' });

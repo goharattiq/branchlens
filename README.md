@@ -42,6 +42,27 @@ button, which runs `git fetch --prune` when you press it.
 It works through a small native messaging host (Node.js) that runs your real `git`, so the diffs match what GitHub
 will show: the branch diff is always three-dot (`base...compare`) with rename detection on.
 
+## 🖼️ Screenshots
+
+The UI follows GitHub's Primer design language and your system theme, with a System / Light / Dark switch in the header.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/files-dark.png" alt="Files changed tab in the dark theme: file tree, unified diffs and Viewed checkboxes" /><br/><sub><b>Files changed</b> · dark</sub></td>
+<td width="50%"><img src="docs/screenshots/files-light.png" alt="Files changed tab in the light theme" /><br/><sub><b>Files changed</b> · light</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/split-dark.png" alt="Split diff view" /><br/><sub><b>Split view</b></sub></td>
+<td><img src="docs/screenshots/commits-dark.png" alt="Commits tab listing the branch's commits" /><br/><sub><b>Commits</b></sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/picker-dark.png" alt="Searchable branch picker" /><br/><sub><b>Branch picker</b></sub></td>
+<td><img src="docs/screenshots/options-dark.png" alt="Settings page with project folders, repos and skip rules" /><br/><sub><b>Settings</b></sub></td>
+</tr>
+</table>
+
+<sub>Regenerate with <code>npm run screenshots</code> (drives the built extension against a demo repo).</sub>
+
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
 ## ✨ Highlights
@@ -156,6 +177,7 @@ The toolbar icon opens the Review tab, or focuses it if it's already open.
 |---|---|
 | `j` / `k` | next / previous file |
 | `v` | toggle Viewed on the current file |
+| `e` | expand or collapse the current file |
 | `/` | focus the file filter |
 | `?` | show the shortcut help |
 

@@ -179,8 +179,8 @@ describe('App: header and defaults', () => {
     expect(pickerButton('Repo').textContent).toContain('alpha');
     expect(pickerButton('Base').textContent).toContain('origin/develop');
     expect(pickerButton('Compare').textContent).toContain('feature/TXT-1');
-    expect(screen.getByRole('button', { name: /Commits \(3\)/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Files changed \(5\)/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Commits \(3\)/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Files changed \(5\)/ })).toBeTruthy();
     expect(calls('compareSummary')[0][1]).toEqual({ repo: repoA.id, base: 'origin/develop', compare: 'feature/TXT-1' });
   });
 
@@ -346,10 +346,10 @@ describe('App: selection, persistence and URL', () => {
     await screen.findByText(SUMMARY);
     expect(screen.getByTestId('tab-body').getAttribute('data-tab')).toBe('files');
     expect(new URLSearchParams(location.search).get('tab')).toBe('files');
-    await user.click(screen.getByRole('button', { name: /Commits \(3\)/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits \(3\)/ }));
     expect(new URLSearchParams(location.search).get('tab')).toBe('commits');
     expect(screen.getByTestId('tab-body').getAttribute('data-tab')).toBe('commits');
-    await user.click(screen.getByRole('button', { name: /Files changed/ }));
+    await user.click(screen.getByRole('tab', { name: /Files changed/ }));
     expect(screen.getByTestId('tab-body').getAttribute('data-tab')).toBe('files');
   });
 
@@ -362,7 +362,7 @@ describe('App: selection, persistence and URL', () => {
     await user.click(within(screen.getByTestId('card-a')).getByRole('checkbox', { name: 'Viewed' }));
     expect(await screen.findByText('1/5 viewed')).toBeTruthy();
     expect((data.viewed as Record<string, string>)[viewedKey(repoA.id, 'origin/develop', 'feature/TXT-1', 'a')]).toBe('2'.repeat(40));
-    await user.click(screen.getByRole('button', { name: /Commits \(3\)/ }));
+    await user.click(screen.getByRole('tab', { name: /Commits \(3\)/ }));
     expect(screen.queryByText(/\/5 viewed/)).toBeNull();
   });
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { INVALID_PATTERN_MESSAGE, addRepoRule } from '../lib/ruleStore';
 import { isValidPattern } from '../lib/rules';
+import { Icon } from '../ui/Icon';
 
 const COMPOUND_EXTENSIONS = ['.min.js', '.d.ts', '.lock'];
 
@@ -75,12 +76,12 @@ export function FileMenu({ repoId, path }: { repoId: string; path: string }) {
         aria-haspopup="menu" aria-expanded={stage === 'menu'}
         onClick={() => setStage((s) => (s === 'closed' ? 'menu' : 'closed'))}
       >
-        <span aria-hidden="true">⋯</span>
+        <Icon name="kebab" />
       </button>
       {stage === 'menu' && (
         <div role="menu" className="file-menu-popup">
           <button type="button" role="menuitem" className="file-menu-item" onClick={startEdit}>
-            Skip files like this…
+            <Icon name="skip" />Skip files like this…
           </button>
         </div>
       )}

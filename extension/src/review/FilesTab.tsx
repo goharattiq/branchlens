@@ -7,6 +7,9 @@ import { DiffCard } from './DiffCard';
 import { FileMenu } from './FileMenu';
 import { buildTree, FileTree, filterFiles, type TreeFileState } from './FileTree';
 import type { Progress } from './Header';
+import { Blankslate } from '../ui/Blankslate';
+import { Icon } from '../ui/Icon';
+import { FilesSkeleton } from '../ui/Skeleton';
 import { ShortcutHelp } from './ShortcutHelp';
 import { useShortcuts } from './useShortcuts';
 
@@ -157,6 +160,9 @@ export function FilesTab(props: FilesTabProps) {
     });
   };
 
+  const toggleExpanded = (f: FileChange) =>
+    setOverride((o) => ({ ...o, [f.path]: { expanded: !isExpanded(f), sig: sigOf(f) } }));
+
   const select = (path: string) => {
     setActive(path);
     cards.current.get(path)?.scrollIntoView?.({ block: 'start' });
@@ -188,19 +194,34 @@ export function FilesTab(props: FilesTabProps) {
       const f = currentFile();
       if (f) toggleViewed(f);
     },
+    toggleExpanded: () => {
+      if (!ready || helpOpen) return;
+      const f = currentFile();
+      if (f) toggleExpanded(f);
+    },
     focusFilter: () => { if (ready && !helpOpen) filterInput.current?.focus(); },
     showHelp: () => { if (ready) setHelpOpen(true); },
   });
 
-  if (!ready) return <div className="files-tab files-loading" aria-busy="true" />;
+  if (!ready) return <FilesSkeleton />;
 
   return (
     <div className="files-tab">
       <aside className="files-sidebar">
-        <input
-          type="text" className="text-input files-filter" placeholder="Filter files"
-          aria-label="Filter files" ref={filterInput} value={query} onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="files-filter-wrap">
+          <Icon name="search" className="files-filter-icon" />
+          <input
+            type="text" className="text-input files-filter" placeholder="Filter files"
+            aria-label="Filter files" ref={filterInput} value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return;
+              // First Esc clears the filter, the next one leaves the field.
+              if (query) setQuery('');
+              else e.currentTarget.blur();
+            }}
+          />
+          <kbd className="files-filter-kbd" aria-hidden="true">/</kbd>
+        </div>
         <nav className="file-tree" aria-label="File tree">
           <FileTree
             nodes={tree} stateFor={treeState} activePath={active} onSelect={select}
@@ -216,16 +237,16 @@ export function FilesTab(props: FilesTabProps) {
                 key={m} type="button" className={`diff-toolbar-button${mode === m ? ' active' : ''}`}
                 aria-pressed={mode === m} onClick={() => chooseMode(m)}
               >
-                {m === 'unified' ? 'Unified' : 'Split'}
+                <Icon name={m === 'unified' ? 'rows' : 'columns'} />{m === 'unified' ? 'Unified' : 'Split'}
               </button>
             ))}
           </div>
-          <span className="shortcut-hint">Press ? for shortcuts</span>
+          <button type="button" className="shortcut-hint" onClick={() => setHelpOpen(true)}>Press ? for shortcuts</button>
         </div>
         {visible.length === 0 && (
-          <p className="files-empty">
+          <Blankslate illustration={query.trim() ? 'search' : 'caughtUp'}>
             {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
-          </p>
+          </Blankslate>
         )}
         {visible.map((f) => (
           <DiffCard
@@ -236,8 +257,7 @@ export function FilesTab(props: FilesTabProps) {
             hideViewed={blobOf(f) === null}
             onToggleViewed={() => toggleViewed(f)}
             expanded={isExpanded(f)}
-            onToggleExpanded={() =>
-              setOverride((o) => ({ ...o, [f.path]: { expanded: !isExpanded(f), sig: sigOf(f) } }))}
+            onToggleExpanded={() => toggleExpanded(f)}
             saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
             registerRef={register(f.path)}
             active={active === f.path}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DiffSkeleton } from '../ui/Skeleton';
 import type { FileChange, FileContentResult, FileDiffResult } from '../../../shared/types';
 import { parseUnifiedDiff, type Hunk } from '../lib/diffParse';
 import { hostClient } from '../lib/hostClient';
@@ -205,7 +206,7 @@ function DiffViewInner(p: DiffViewProps) {
     case 'combined':
       return <div className="diff-note">Combined diff not supported on this git version</div>;
     case 'loading':
-      return <div className="diff-note" aria-busy="true">Loading diff…</div>;
+      return <DiffSkeleton label="Loading diff…" />;
     case 'error':
       return (
         <div className="diff-note diff-error" role="alert">

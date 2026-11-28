@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Icon, type IconName } from '../ui/Icon';
 
 export interface PickerProps<T> {
   items: T[];
@@ -12,12 +13,20 @@ export interface PickerProps<T> {
   placeholder: string;
   /** Accessible name prefix, e.g. "Base". */
   label?: string;
+  /** Heading of the open menu, e.g. "Switch repository". */
+  title?: string;
+  /** Leading icon on the button. */
+  icon?: IconName;
+  /** Muted text before the value, e.g. "base:". */
+  prefix?: string;
+  /** Show values in the monospace font (branch names). */
+  mono?: boolean;
 }
 
 const MAX_SHOWN = 300;
 
 export function Picker<T>(props: PickerProps<T>) {
-  const { items, value, getKey, getLabel, getHint, recentKeys = [], onChange, placeholder, label } = props;
+  const { items, value, getKey, getLabel, getHint, recentKeys = [], onChange, placeholder, label, title, icon, prefix, mono } = props;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -74,38 +83,50 @@ export function Picker<T>(props: PickerProps<T>) {
     }
   };
 
+  const activeId = visible[active] ? `${listId}-${active}` : undefined;
+
   return (
-    <div className="picker" ref={root}>
+    <div className={`picker${mono ? ' picker-mono' : ''}`} ref={root}>
       <button
         type="button" className="picker-button" aria-haspopup="listbox" aria-expanded={open}
         aria-label={label ? `${label}: ${buttonText}` : undefined}
         onClick={() => (open ? setOpen(false) : openMenu())}
       >
+        {icon && <Icon name={icon} className="picker-icon" />}
+        {prefix && <span className="picker-prefix">{prefix}</span>}
         <span className="picker-value">{buttonText}</span>
-        <span aria-hidden="true">▾</span>
+        <Icon name="chevronDown" size={12} className="picker-caret" />
       </button>
       {open && (
         <div className="picker-menu">
-          <input
-            autoFocus className="picker-filter" placeholder="Filter…" aria-label={`Filter ${label ?? 'items'}`}
-            value={query} onKeyDown={onKeyDown}
-            onChange={(e) => { setQuery(e.target.value); setActive(0); }}
-          />
+          {title && <div className="picker-title">{title}</div>}
+          <div className="picker-filter-wrap">
+            <Icon name="search" className="picker-filter-icon" />
+            <input
+              autoFocus className="picker-filter" placeholder="Filter…" aria-label={`Filter ${label ?? 'items'}`}
+              role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list"
+              aria-activedescendant={activeId}
+              value={query} onKeyDown={onKeyDown}
+              onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+            />
+          </div>
           {visible.length === 0 ? (
             <div className="picker-empty">No matches</div>
           ) : (
-            <ul role="listbox" id={listId} className="picker-list">
+            <ul role="listbox" id={listId} className="picker-list" aria-label={label}>
               {visible.map((item, idx) => {
                 const key = getKey(item);
                 const hint = getHint?.(item);
                 return (
                   <li
-                    key={key} ref={idx === active ? activeRef : undefined} role="option" aria-selected={key === value}
+                    key={key} id={`${listId}-${idx}`} ref={idx === active ? activeRef : undefined}
+                    role="option" aria-selected={key === value}
                     className={`picker-option${idx === active ? ' active' : ''}`}
                     onMouseEnter={() => setActive(idx)}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => choose(key)}
                   >
+                    <span className="picker-check">{key === value && <Icon name="check" />}</span>
                     <span className="picker-option-label">{getLabel(item)}</span>
                     {hint ? <span className="picker-option-hint">{hint}</span> : null}
                   </li>
@@ -113,6 +134,11 @@ export function Picker<T>(props: PickerProps<T>) {
               })}
             </ul>
           )}
+          <div className="picker-footer" aria-hidden="true">
+            <span><kbd>↑</kbd><kbd>↓</kbd> to move</span>
+            <span><kbd>Enter</kbd> to select</span>
+            <span><kbd>Esc</kbd> to close</span>
+          </div>
         </div>
       )}
     </div>
