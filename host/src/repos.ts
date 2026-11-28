@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, realpathSync, type Dirent } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { Repo } from '../../shared/types';
-import { expandHome, isInsideRoots, type HostConfig } from './config';
+import { expandHome, isInsideRoots, resolveRoot, type HostConfig } from './config';
 import { HostError, runGit } from './git';
 
 const MAX_DEPTH = 4;
@@ -46,7 +46,7 @@ export async function discoverRepos(cfg: HostConfig): Promise<Repo[]> {
   const found: Found[] = [];
   const seenDirs = new Set<string>();
   for (const configured of cfg.roots) {
-    const root = tryRealpath(expandHome(configured));
+    const root = resolveRoot(configured);
     if (root === null) continue;
     const here: Found[] = [];
     walk(root, root, 0, here);

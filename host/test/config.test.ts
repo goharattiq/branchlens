@@ -79,4 +79,17 @@ describe('isInsideRoots', () => {
     expect(isInsideRoots(join(tmp, 'root'), [join(tmp, 'gone'), join(tmp, 'root')])).toBe(true);
     expect(isInsideRoots(join(tmp, 'root'), [])).toBe(false);
   });
+
+  it('fails closed on empty or relative roots (never the process cwd)', () => {
+    const cwdReal = realpathSync(process.cwd());
+    for (const roots of [[''], ['.'], ['relative/dir'], ['..']]) {
+      expect(isInsideRoots(cwdReal, roots)).toBe(false);
+      expect(isInsideRoots(tmp, roots)).toBe(false);
+    }
+  });
+
+  it('ignores invalid roots but still honours a real one in the same list', () => {
+    mkdirSync(join(tmp, 'root'));
+    expect(isInsideRoots(join(tmp, 'root'), ['', '.', join(tmp, 'root')])).toBe(true);
+  });
 });

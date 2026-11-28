@@ -72,6 +72,20 @@ describe('discoverRepos', () => {
     expect(await discoverRepos({ roots: [], gitPath: 'git' })).toEqual([]);
   });
 
+  it('fails closed on empty or relative roots, even when the cwd contains repos', async () => {
+    const prev = process.cwd();
+    process.chdir(root);
+    try {
+      for (const roots of [[''], ['.'], ['a'], ['group/b']]) {
+        expect(await discoverRepos({ roots, gitPath: 'git' })).toEqual([]);
+      }
+      const repos = await discoverRepos({ roots: ['', '.', root], gitPath: 'git' });
+      expect(repos.map((r) => r.displayName)).toEqual(['a', 'group/b']);
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
   it('reports a repo once when it is reachable from nested roots (first root wins)', async () => {
     const repos = await discoverRepos({ roots: [root, join(root, 'group')], gitPath: 'git' });
     expect(repos.map((r) => `${r.displayName}@${r.root}`)).toEqual([`a@${root}`, `group/b@${root}`]);
@@ -105,6 +119,19 @@ describe('resolveRepo', () => {
   it('rejects a linked-worktree git dir, which is not a repo id', async () => {
     const err = await resolveRepo({ roots: [root], gitPath: 'git' }, join(root, 'a', '.git', 'worktrees', 'wt1')).catch((e) => e);
     expect(err.code).toBe('REPO_NOT_FOUND');
+  });
+
+  it('rejects every id when roots are empty or relative', async () => {
+    const cwdPrev = process.cwd();
+    process.chdir(root);
+    try {
+      for (const roots of [[''], ['.']]) {
+        const err = await resolveRepo({ roots, gitPath: 'git' }, join(root, 'a', '.git')).catch((e) => e);
+        expect(err.code).toBe('NOT_IN_ROOTS');
+      }
+    } finally {
+      process.chdir(cwdPrev);
+    }
   });
 
   it('rejects relative ids', async () => {

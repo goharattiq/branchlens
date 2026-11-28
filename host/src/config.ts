@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 
 export interface HostConfig {
   roots: string[];
@@ -47,12 +47,21 @@ function tryRealpath(p: string): string | null {
   }
 }
 
+/**
+ * Canonical form of a configured root, or null if it cannot serve as one. Fails closed: empty or relative
+ * entries are rejected (realpath('') and realpath('.') would silently mean the host's working directory).
+ */
+export function resolveRoot(root: string): string | null {
+  const expanded = expandHome(root);
+  return isAbsolute(expanded) ? tryRealpath(expanded) : null;
+}
+
 /** True when `p` (after resolving symlinks) is a root or lies beneath one. Nonexistent paths and roots never match. */
 export function isInsideRoots(p: string, roots: string[]): boolean {
   const real = tryRealpath(p);
   if (real === null) return false;
   return roots.some((root) => {
-    const r = tryRealpath(root);
+    const r = resolveRoot(root);
     if (r === null) return false;
     const prefix = r.endsWith(sep) ? r : r + sep;
     return real === r || real.startsWith(prefix);
