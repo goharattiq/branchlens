@@ -37,7 +37,7 @@ the host with a minimal `PATH`) runs the same tools you use in a terminal.
   folded into their repo. Recently used repos come first.
 - **Base / Compare**: searchable branch pickers (local and remote). On first use, compare is the branch
   checked out in the main working copy and base is `origin/HEAD`'s target, falling back to `origin/main`,
-  `origin/master`, `develop`, `main`, `master`. Your last choice is restored per repo.
+  `origin/master`, `main`, `master`, `develop`. Your last choice is restored per repo.
 - **Fetch** runs `git fetch --prune` for the current repo, then refreshes. It never runs automatically. If it
   fails, git's error text is shown and the review keeps working with the refs you have.
 - **Refresh** re-reads branches and commits from your local repo (no fetch). This also happens on its own

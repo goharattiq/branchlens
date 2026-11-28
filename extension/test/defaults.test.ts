@@ -15,11 +15,12 @@ describe('pickDefaults', () => {
     expect(pickDefaults(l)).toEqual({ base: 'origin/develop', compare: 'feature/x' });
   });
 
-  it('falls back to origin/main, origin/master, develop, main, master in that order', () => {
-    expect(pickDefaults(list(['f', 'origin/master', 'origin/main'], 'f', null)).base).toBe('origin/main');
-    expect(pickDefaults(list(['f', 'origin/master', 'develop'], 'f', null)).base).toBe('origin/master');
-    expect(pickDefaults(list(['f', 'main', 'master'], 'f', null)).base).toBe('main');
-    expect(pickDefaults(list(['f', 'master'], 'f', null)).base).toBe('master');
+  it('falls back to origin/main, origin/master, main, master, develop in that order (spec §7.1)', () => {
+    expect(pickDefaults(list(['f', 'develop', 'origin/master', 'origin/main'], 'f', null)).base).toBe('origin/main');
+    expect(pickDefaults(list(['f', 'develop', 'main', 'origin/master'], 'f', null)).base).toBe('origin/master');
+    expect(pickDefaults(list(['f', 'develop', 'master', 'main'], 'f', null)).base).toBe('main');
+    expect(pickDefaults(list(['f', 'develop', 'master'], 'f', null)).base).toBe('master');
+    expect(pickDefaults(list(['f', 'develop'], 'f', null)).base).toBe('develop');
   });
 
   it('ignores an originHead that is not a known branch', () => {
@@ -38,13 +39,13 @@ describe('pickDefaults', () => {
 
   it('falls back to the default base when the saved base was deleted or equals compare', () => {
     const l = list(['a', 'main', 'develop'], 'a', null);
-    expect(pickDefaults(l, { base: 'deleted' }).base).toBe('develop');
-    expect(pickDefaults(l, { base: 'a' }).base).toBe('develop');
+    expect(pickDefaults(l, { base: 'deleted' }).base).toBe('main');
+    expect(pickDefaults(l, { base: 'a' }).base).toBe('main');
   });
 
-  it('repo with no remote: local develop and main -> develop (Review Focus 2)', () => {
+  it('repo with no remote: local develop and main -> main, as the spec orders them', () => {
     const l = list(['feature', 'develop', 'main'], 'feature', null);
-    expect(pickDefaults(l)).toEqual({ base: 'develop', compare: 'feature' });
+    expect(pickDefaults(l)).toEqual({ base: 'main', compare: 'feature' });
   });
 
   it('base is null when compare is the only candidate', () => {

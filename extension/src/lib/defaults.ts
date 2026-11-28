@@ -1,6 +1,7 @@
 import type { BranchList } from '../../../shared/types';
 
-const BASE_CANDIDATES = ['origin/main', 'origin/master', 'develop', 'main', 'master'];
+// Spec §7.1: origin/HEAD's target first (passed in separately), then these.
+const BASE_CANDIDATES = ['origin/main', 'origin/master', 'main', 'master', 'develop'];
 
 /** Is `name` a selectable ref in this repo? 'HEAD' counts only while HEAD is detached. */
 export function refExists(list: BranchList, name: string | undefined | null): name is string {
