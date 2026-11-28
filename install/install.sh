@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the Local Branch Review native messaging host (macOS + Google Chrome).
 #   install.sh [--prefix DIR] [--manifest-dir DIR]
+# LBR_INSTALL_NODE=/path/to/node uses that node instead of the one your login shell finds.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,7 +36,17 @@ resolve() {
   esac
 }
 
-NODE="$(resolve node)" || { echo "Error: node was not found. Install Node.js 18+ and re-run." >&2; exit 1; }
+if [ -n "${LBR_INSTALL_NODE:-}" ]; then
+  NODE="$LBR_INSTALL_NODE"
+else
+  NODE="$(resolve node)" || { echo "Error: node was not found. Install Node.js 18+ and re-run." >&2; exit 1; }
+fi
+NODE_VERSION="$("$NODE" --version 2>/dev/null || true)"
+NODE_MAJOR="$(printf '%s\n' "$NODE_VERSION" | sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p' | head -n 1)"
+if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 18 ]; then
+  echo "Error: Node.js 18+ is required, but $NODE is ${NODE_VERSION:-not a working node}. Install a newer Node.js and re-run." >&2
+  exit 1
+fi
 GIT="$(resolve git)" || { echo "Error: git was not found. Install git (>= 2.36 recommended) and re-run." >&2; exit 1; }
 
 GIT_VERSION="$("$GIT" --version)"
@@ -50,10 +61,9 @@ fi
 EXT_ID="$(tr -d '[:space:]' < "$ROOT/extension/extension-id.txt")"
 [ -n "$EXT_ID" ] || { echo "Error: extension/extension-id.txt is empty." >&2; exit 1; }
 
-if [ ! -f "$ROOT/host/dist/host/src/main.js" ]; then
-  echo "Building host..."
-  (cd "$ROOT" && npm run build:host)
-fi
+# Always rebuild, so re-running after a pull installs the current host rather than a stale dist.
+echo "Building host..."
+(cd "$ROOT" && npm run build:host)
 [ -f "$ROOT/host/dist/host/src/main.js" ] || { echo "Error: host build did not produce host/dist/host/src/main.js." >&2; exit 1; }
 
 mkdir -p "$PREFIX" "$MANIFEST_DIR"
@@ -61,6 +71,9 @@ mkdir -p "$PREFIX" "$MANIFEST_DIR"
 # Host files (whole dist tree: main.js imports ../../shared/types.js relatively).
 rm -rf "$PREFIX/host"
 cp -R "$ROOT/host/dist" "$PREFIX/host"
+# The host is CommonJS; this stops node from applying a package.json further up (e.g. a ~/package.json
+# with "type": "module").
+printf '{"type":"commonjs"}\n' > "$PREFIX/host/package.json"
 
 # Launcher, config and manifest are written with node so paths with spaces/quotes stay safe.
 "$NODE" -e '

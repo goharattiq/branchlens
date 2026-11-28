@@ -21,7 +21,12 @@ js() { "$NODE" -e "$@"; }
 
 run_install() { bash "$HERE/install.sh" --prefix "$PREFIX" --manifest-dir "$MANIFEST_DIR" >"$TMP/install.out" 2>&1 || { cat "$TMP/install.out" >&2; fail "install.sh exited non-zero"; }; }
 
+# A package.json above the install prefix that makes .js files ES modules (like a stray ~/package.json
+# with "type": "module") must not break the CommonJS host.
+printf '{"type":"module"}\n' > "$TMP/package.json"
+
 run_install
+grep -q "Building host" "$TMP/install.out" || fail "installer did not build the host (it must rebuild on every run)"
 
 [ -f "$MANIFEST" ] || fail "manifest not written at $MANIFEST"
 js '
@@ -39,6 +44,10 @@ assert(m.allowed_origins[0] === "chrome-extension://" + id + "/", "allowed_origi
 [ -x "$PREFIX/launcher.sh" ] || fail "launcher.sh is not executable"
 [ -f "$PREFIX/host/host/src/main.js" ] || fail "host/host/src/main.js not copied"
 [ -f "$PREFIX/host/shared/types.js" ] || fail "host/shared/types.js not copied"
+js '
+const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+if (p.type !== "commonjs") { console.error("FAIL: host package.json type: " + p.type); process.exit(1); }
+' "$PREFIX/host/package.json" || fail "host/package.json missing or not commonjs"
 
 js '
 const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
@@ -82,11 +91,22 @@ c.roots = ["/some/root"]; c.gitPath = "/stale/git";
 fs.writeFileSync(f, JSON.stringify(c));
 ' "$PREFIX/config.json"
 run_install
+grep -q "Building host" "$TMP/install.out" || fail "re-running the installer did not rebuild the host"
 js '
 const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const assert = (cond, msg) => { if (!cond) { console.error("FAIL: " + msg); process.exit(1); } };
 assert(JSON.stringify(c.roots) === JSON.stringify(["/some/root"]), "roots not preserved: " + JSON.stringify(c.roots));
 assert(c.gitPath !== "/stale/git" && require("path").isAbsolute(c.gitPath), "gitPath not refreshed: " + c.gitPath);
 ' "$PREFIX/config.json"
+
+# Node older than 18 is refused before anything is written.
+mkdir -p "$TMP/old-node"
+printf '#!/bin/sh\necho v16.20.2\n' > "$TMP/old-node/node"
+chmod +x "$TMP/old-node/node"
+if LBR_INSTALL_NODE="$TMP/old-node/node" bash "$HERE/install.sh" --prefix "$TMP/old-prefix" --manifest-dir "$TMP/old-m" >"$TMP/old.out" 2>&1; then
+  cat "$TMP/old.out" >&2; fail "installer accepted node v16"
+fi
+grep -q "Node.js 18" "$TMP/old.out" || { cat "$TMP/old.out" >&2; fail "no clear message for an old node"; }
+[ ! -e "$TMP/old-m" ] && [ ! -e "$TMP/old-prefix" ] || fail "installer wrote files despite an old node"
 
 echo "PASS: install tests"
