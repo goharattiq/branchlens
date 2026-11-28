@@ -388,6 +388,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const repoId = reqString(p, 'repo');
       const commit = reqString(p, 'commit');
       const path = optRelPath(p, 'path');
+      const oldPath = optRelPath(p, 'oldPath');
       const allowLarge = optBool(p, 'allowLarge');
       const chunk = optIndex(p, 'chunk');
       const r = await openRepo(repoId);
@@ -396,9 +397,11 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const mode = remerge ? '--remerge-diff' : '--cc';
 
       if (path !== undefined) {
-        const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, path]);
+        // Both sides of a rename, so -M can pair them instead of showing a whole-file add.
+        const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
+        const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, paths]);
         const d = await diffText(key, async () => {
-          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', '-M', ...DIFF_FLAGS, sha, '--', path]);
+          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', '-M', ...DIFF_FLAGS, sha, '--', ...paths]);
           return out.stdout;
         });
         return diffResult(d, allowLarge, chunk);

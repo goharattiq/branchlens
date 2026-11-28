@@ -36,12 +36,10 @@ const diffKey = (p: DiffViewProps) =>
 
 async function fetchDiffText(p: DiffViewProps, large: boolean): Promise<string | null> {
   const method = p.source ? 'mergeCommitDiff' : 'fileDiff';
+  const oldPath = p.file.oldPath ? { oldPath: p.file.oldPath } : {};
   const params = p.source
-    ? { repo: p.repoId, commit: p.source.commit, path: p.file.path }
-    : {
-        repo: p.repoId, from: p.from, to: p.to, path: p.file.path,
-        ...(p.file.oldPath ? { oldPath: p.file.oldPath } : {}),
-      };
+    ? { repo: p.repoId, commit: p.source.commit, path: p.file.path, ...oldPath }
+    : { repo: p.repoId, from: p.from, to: p.to, path: p.file.path, ...oldPath };
   if (!large) {
     const r = await hostClient.call<FileDiffResult>(method, params);
     if (r.kind === 'tooLarge') return null;

@@ -219,6 +219,13 @@ describe('DiffView: large, binary, errors', () => {
     expect(calls('mergeCommitDiff')[0][1]).toEqual({ repo: REPO, commit: 'abc123', path: 'f.py' });
   });
 
+  it('passes oldPath for a file renamed in the merge', async () => {
+    setup({ mergeCommitDiff: () => ({ kind: 'diff', text: SMALL_GAP, nextChunk: null }) });
+    renderView({ source: { kind: 'merge', commit: 'abc123' }, file: file('new.py', { status: 'R', oldPath: 'old.py' }) });
+    await screen.findByText('@@ -1,4 +1,5 @@');
+    expect(calls('mergeCommitDiff')[0][1]).toEqual({ repo: REPO, commit: 'abc123', path: 'new.py', oldPath: 'old.py' });
+  });
+
   it('says a combined diff (old git --cc fallback) is not supported instead of mis-rendering it', async () => {
     const combined = 'diff --cc f.py\n--- a/f.py\n+++ b/f.py\n@@@ -1,2 -1,2 +1,2 @@@\n  a\n- b\n++c\n';
     setup({ mergeCommitDiff: () => ({ kind: 'diff', text: combined, nextChunk: null }) });

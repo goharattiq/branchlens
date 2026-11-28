@@ -396,6 +396,51 @@ describe('mergeCommitDiff', () => {
   });
 });
 
+describe('mergeCommitDiff: a rename made while merging', () => {
+  let r3: TestRepo;
+  let dir3: string;
+  let h3: Handlers;
+  let mergeSha = '';
+
+  beforeAll(async () => {
+    r3 = await makeRepo();
+    dir3 = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-mrename-')));
+    saveConfig(join(dir3, 'config.json'), { roots: [realpathSync(r3.dir)], gitPath: 'git' });
+    h3 = createHandlers({ configFile: join(dir3, 'config.json') });
+    const { git, write, commit } = r3;
+    write('old.txt', Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
+    commit('base');
+    git('checkout', '-q', '-b', 'feature');
+    write('f.txt', 'f\n');
+    commit('f');
+    git('checkout', '-q', 'develop');
+    write('d.txt', 'd\n');
+    commit('d');
+    git('checkout', '-q', 'feature');
+    git('merge', '-q', '--no-ff', '--no-commit', 'develop');
+    git('mv', 'old.txt', 'new.txt');
+    write('new.txt', Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n') + '\nadded while merging\n');
+    mergeSha = commit('merge develop, renaming old.txt');
+  });
+  afterAll(() => {
+    rmSync(r3.dir, { recursive: true, force: true });
+    rmSync(dir3, { recursive: true, force: true });
+  });
+
+  it('lists it as a rename and diffs it as one when given oldPath', async () => {
+    const repo3 = join(realpathSync(r3.dir), '.git');
+    const list = (await h3.mergeCommitDiff({ repo: repo3, commit: mergeSha })) as { files: FileChange[] };
+    expect(list.files.map((f) => [f.status, f.oldPath, f.path])).toEqual([['R', 'old.txt', 'new.txt']]);
+    const r = (await h3.mergeCommitDiff({ repo: repo3, commit: mergeSha, path: 'new.txt', oldPath: 'old.txt' })) as FileDiffResult;
+    expect(r.kind).toBe('diff');
+    if (r.kind !== 'diff') return;
+    expect(r.text).toContain('rename from old.txt');
+    expect(r.text).toContain('+added while merging');
+    expect(r.text).not.toContain('new file mode');
+    expect(r.text).not.toContain('+line 1\n');
+  });
+});
+
 describe('listBranches', () => {
   it('lists branches, the current branch, and a null originHead without a remote', async () => {
     const r = (await h.listBranches({ repo: repoId })) as BranchList;
