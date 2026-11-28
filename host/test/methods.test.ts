@@ -1,0 +1,397 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHandlers, EMPTY_TREE, parseGitVersion, validateRef, versionAtLeast } from '../src/methods';
+import { DIFF_FLAGS, HostError } from '../src/git';
+import { loadConfig, saveConfig } from '../src/config';
+import { fixtureEnv, makeRepo, type TestRepo } from './fixture';
+import type {
+  BranchList,
+  CompareSummary,
+  FileChange,
+  FileDiffResult,
+  HostInfo,
+  Repo,
+} from '../../shared/types';
+
+type Handlers = ReturnType<typeof createHandlers>;
+
+let repo: TestRepo;
+let repoId: string;
+let work: string; // scratch dir holding config + bare remote
+let configFile: string;
+let h: Handlers;
+
+let c1 = '';
+let c2 = '';
+let f1 = '';
+let f2 = '';
+let d3 = '';
+let merge = '';
+let cleanMerge = '';
+let bigSha = '';
+
+const SPACE_FILE = 'dir with space/we[ird] ü.txt';
+
+function rawGit(cwd: string, args: string[]): Buffer {
+  return execFileSync('git', args, { cwd, env: fixtureEnv(), maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+async function code(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof HostError) return e.code;
+    throw e;
+  }
+  throw new Error('expected rejection');
+}
+
+beforeAll(async () => {
+  repo = await makeRepo();
+  const { git, write, commit } = repo;
+  work = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-methods-')));
+  configFile = join(work, 'config.json');
+  const realDir = realpathSync(repo.dir);
+  repoId = join(realDir, '.git');
+  saveConfig(configFile, { roots: [realDir], gitPath: 'git' });
+  h = createHandlers({ configFile });
+
+  // develop: c1, c2
+  write('conflict.txt', 'a\n');
+  write('a.txt', 'x\n');
+  write('text.txt', 'hello\n');
+  write('bin.dat', Buffer.from([0x00, 0x01, 0x02, 0x03]));
+  c1 = commit('c1');
+  write('a.txt', 'x\nc2\n');
+  write(SPACE_FILE, 'spaced\n');
+  c2 = commit('c2');
+
+  // big diff material on its own branch
+  git('checkout', '-q', '-b', 'big', 'develop');
+  write('bigA.txt', 'ééééééé\n'.repeat(125_000));
+  write('bigB.txt', 'xééééééé\n'.repeat(110_000));
+  bigSha = commit('big');
+  git('checkout', '-q', 'develop');
+
+  // two branches that merge cleanly
+  git('checkout', '-q', '-b', 'clean-a', 'develop');
+  write('ca.txt', 'ca\n');
+  commit('ca');
+  git('checkout', '-q', '-b', 'clean-b', 'develop');
+  write('cb.txt', 'cb\n');
+  commit('cb');
+  git('checkout', '-q', 'clean-a');
+  git('merge', '-q', '--no-ff', '-m', 'clean merge', 'clean-b');
+  cleanMerge = git('rev-parse', 'HEAD').trim();
+
+  // feature branched from c1
+  git('checkout', '-q', '-b', 'feature/TXT-1', c1);
+  write('f1.txt', 'f1\n');
+  write('conflict.txt', 'a\nfeat\n');
+  f1 = commit('f1');
+  write('f1.txt', 'f1\nmore\n');
+  f2 = commit('f2');
+
+  // develop moves on, then is merged into the feature with a hand-resolved conflict
+  git('checkout', '-q', 'develop');
+  write('dev.txt', 'd\n');
+  write('conflict.txt', 'a\ndev\n');
+  d3 = commit('d3');
+  git('checkout', '-q', 'feature/TXT-1');
+  try {
+    git('merge', 'develop', '-m', 'merge develop');
+  } catch {
+    // expected conflict
+  }
+  write('conflict.txt', 'a\nresolved\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'merge develop');
+  merge = git('rev-parse', 'HEAD').trim();
+});
+
+afterAll(() => {
+  rmSync(repo.dir, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true });
+});
+
+describe('versions', () => {
+  it('parses git --version output', () => {
+    expect(parseGitVersion('git version 2.50.1 (Apple Git-155)')).toBe('2.50.1');
+    expect(parseGitVersion('git version 2.36.0')).toBe('2.36.0');
+    expect(parseGitVersion('weird')).toBe('0.0');
+  });
+  it('compares against 2.36', () => {
+    expect(versionAtLeast('2.50.1', 2, 36)).toBe(true);
+    expect(versionAtLeast('2.36.0', 2, 36)).toBe(true);
+    expect(versionAtLeast('2.35.9', 2, 36)).toBe(false);
+    expect(versionAtLeast('3.0.0', 2, 36)).toBe(true);
+  });
+  it('hostInfo reports the real git', async () => {
+    const info = (await h.hostInfo({})) as HostInfo;
+    const real = execFileSync('git', ['--version'], { encoding: 'utf8' }).match(/(\d+\.\d+(?:\.\d+)?)/)![1];
+    expect(info.version).toBe('0.1.0');
+    expect(info.gitVersion).toBe(real);
+    const [maj, min] = real.split('.').map(Number);
+    expect(info.supportsRemergeDiff).toBe(maj > 2 || (maj === 2 && min >= 36));
+  });
+});
+
+describe('validateRef', () => {
+  it('accepts branch names with slashes and remote refs, returning the SHA', async () => {
+    expect(await validateRef('git', repo.dir, 'feature/TXT-1')).toBe(merge);
+    repo.git('update-ref', 'refs/remotes/origin/feature/x', f1);
+    expect(await validateRef('git', repo.dir, 'origin/feature/x')).toBe(f1);
+  });
+  it('accepts abbreviated and full SHAs and the empty tree', async () => {
+    expect(await validateRef('git', repo.dir, c1.slice(0, 8))).toBe(c1);
+    expect(await validateRef('git', repo.dir, c1)).toBe(c1);
+    expect(await validateRef('git', repo.dir, EMPTY_TREE)).toBe(EMPTY_TREE);
+  });
+  it('rejects option-like, range, and unknown refs with BAD_REF', async () => {
+    for (const bad of ['--output=/tmp/x', 'a..b', 'nope', '', 'a b', 'HEAD~1']) {
+      expect(await code(validateRef('git', repo.dir, bad))).toBe('BAD_REF');
+    }
+    expect(await code(validateRef('git', repo.dir, 42 as unknown as string))).toBe('BAD_REF');
+  });
+});
+
+describe('compareSummary', () => {
+  it('lists the feature commits plus merge (newest first) and a three-dot file list', async () => {
+    const r = (await h.compareSummary({ repo: repoId, base: 'develop', compare: 'feature/TXT-1' })) as CompareSummary;
+    expect(r.commits.map((c) => c.subject)).toEqual(['merge develop', 'f2', 'f1']);
+    expect(r.commits[0].isMerge).toBe(true);
+    expect(r.commits[0].sha).toBe(merge);
+    expect(r.files.map((f) => f.path).sort()).toEqual(['conflict.txt', 'f1.txt']);
+    expect(r.files.some((f) => f.path === 'dev.txt')).toBe(false);
+    expect(r.mergeBase).toBe(d3);
+    expect(r.baseSha).toBe(d3);
+    expect(r.compareSha).toBe(merge);
+  });
+  it('reports NO_MERGE_BASE for unrelated histories', async () => {
+    const orphan = execFileSync('git', ['commit-tree', EMPTY_TREE, '-m', 'orphan'], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...fixtureEnv(), GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@e' },
+    }).trim();
+    repo.git('branch', 'orphan', orphan);
+    expect(await code(h.compareSummary({ repo: repoId, base: 'develop', compare: 'orphan' }))).toBe('NO_MERGE_BASE');
+  });
+  it('rejects bad refs and bad params', async () => {
+    expect(await code(h.compareSummary({ repo: repoId, base: '--output=/tmp/x', compare: 'develop' }))).toBe('BAD_REF');
+    expect(await code(h.compareSummary({ repo: repoId, base: 'develop' }))).toBe('BAD_PARAMS');
+    expect(await code(h.compareSummary(null))).toBe('BAD_PARAMS');
+  });
+});
+
+describe('fileDiff', () => {
+  it('returns a unified diff for a modified file', async () => {
+    const r = (await h.fileDiff({ repo: repoId, from: c1, to: c2, path: 'a.txt' })) as FileDiffResult;
+    expect(r.kind).toBe('diff');
+    if (r.kind !== 'diff') return;
+    expect(r.text.startsWith('diff --git a/a.txt b/a.txt')).toBe(true);
+    expect(r.text).toContain('+c2');
+    expect(r.nextChunk).toBeNull();
+  });
+  it('handles paths with spaces, glob characters and unicode literally', async () => {
+    const r = (await h.fileDiff({ repo: repoId, from: c1, to: c2, path: SPACE_FILE })) as FileDiffResult;
+    expect(r.kind).toBe('diff');
+    if (r.kind === 'diff') expect(r.text).toContain('+spaced');
+    const c = (await h.fileContent({ repo: repoId, rev: c2, path: SPACE_FILE })) as { text: string };
+    expect(c.text).toBe('spaced\n');
+  });
+  it('rejects unsafe paths with BAD_PARAMS', async () => {
+    for (const path of ['', '/etc/passwd', 'a\0b', 5]) {
+      expect(await code(h.fileDiff({ repo: repoId, from: c1, to: c2, path }))).toBe('BAD_PARAMS');
+    }
+    expect(await code(h.fileDiff({ repo: repoId, from: c1, to: c2, path: 'a.txt', oldPath: '/x' }))).toBe('BAD_PARAMS');
+    expect(await code(h.fileDiff({ repo: repoId, from: c1, to: c2, path: 'a.txt', allowLarge: 'yes' }))).toBe('BAD_PARAMS');
+    expect(await code(h.fileDiff({ repo: repoId, from: c1, to: c2, path: 'a.txt', chunk: -1 }))).toBe('BAD_PARAMS');
+  });
+  it('reports tooLarge without allowLarge, and chunks on UTF-8 boundaries with it', async () => {
+    let sawBackoff = false;
+    for (const path of ['bigA.txt', 'bigB.txt']) {
+      const args = ['diff', '-M', '--unified=3', ...DIFF_FLAGS, c2, bigSha, '--', path];
+      const expected = rawGit(repo.dir, args);
+      expect(expected.length).toBeGreaterThan(1_000_000);
+
+      const base = { repo: repoId, from: c2, to: bigSha, path };
+      const tooLarge = (await h.fileDiff(base)) as FileDiffResult;
+      expect(tooLarge).toEqual({ kind: 'tooLarge', bytes: expected.length });
+
+      const pieces: string[] = [];
+      let chunk: number | null = 0;
+      while (chunk !== null) {
+        const r = (await h.fileDiff({ ...base, allowLarge: true, chunk })) as FileDiffResult;
+        if (r.kind !== 'diff') throw new Error('expected diff');
+        expect(r.text).not.toContain('�');
+        expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(900_000);
+        if (r.nextChunk !== null && Buffer.byteLength(r.text) < 900_000) sawBackoff = true;
+        pieces.push(r.text);
+        chunk = r.nextChunk;
+      }
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(Buffer.from(pieces.join('')).equals(expected)).toBe(true);
+      expect(await code(h.fileDiff({ ...base, allowLarge: true, chunk: pieces.length }))).toBe('BAD_PARAMS');
+    }
+    expect(sawBackoff).toBe(true);
+  });
+});
+
+describe('fileContent', () => {
+  it('returns text for text files and binary:true for binary files', async () => {
+    expect(await h.fileContent({ repo: repoId, rev: 'develop', path: 'text.txt' })).toEqual({ text: 'hello\n' });
+    expect(await h.fileContent({ repo: repoId, rev: 'develop', path: 'bin.dat' })).toEqual({ binary: true });
+  });
+  it('fails for a missing file and rejects bad revs', async () => {
+    expect(await code(h.fileContent({ repo: repoId, rev: 'develop', path: 'missing.txt' }))).toBe('GIT_FAILED');
+    expect(await code(h.fileContent({ repo: repoId, rev: '--foo', path: 'text.txt' }))).toBe('BAD_REF');
+  });
+});
+
+describe('commitRangeSummary', () => {
+  it('summarises a single commit against its parent', async () => {
+    const r = (await h.commitRangeSummary({ repo: repoId, fromCommit: f1, toCommit: f1 })) as {
+      files: FileChange[];
+      from: string;
+      to: string;
+    };
+    expect(r.files.map((f) => f.path).sort()).toEqual(['conflict.txt', 'f1.txt']);
+    expect(r.from).toBe(c1);
+    expect(r.to).toBe(f1);
+  });
+  it('spans several commits', async () => {
+    const r = (await h.commitRangeSummary({ repo: repoId, fromCommit: f1, toCommit: f2 })) as { files: FileChange[]; from: string };
+    expect(r.from).toBe(c1);
+    expect(r.files.map((f) => f.path).sort()).toEqual(['conflict.txt', 'f1.txt']);
+  });
+  it('uses the empty tree for a root commit, and fileDiff accepts it', async () => {
+    const r = (await h.commitRangeSummary({ repo: repoId, fromCommit: c1, toCommit: c1 })) as { files: FileChange[]; from: string };
+    expect(r.from).toBe(EMPTY_TREE);
+    expect(r.files.map((f) => f.path).sort()).toEqual(['a.txt', 'bin.dat', 'conflict.txt', 'text.txt']);
+    const d = (await h.fileDiff({ repo: repoId, from: r.from, to: c1, path: 'text.txt' })) as FileDiffResult;
+    expect(d.kind).toBe('diff');
+    if (d.kind === 'diff') expect(d.text).toContain('+hello');
+  });
+});
+
+describe('mergeCommitDiff', () => {
+  it('shows only the manual conflict resolution', async () => {
+    const r = (await h.mergeCommitDiff({ repo: repoId, commit: merge })) as { files: FileChange[] };
+    expect(r.files.map((f) => f.path)).toEqual(['conflict.txt']);
+  });
+  it('returns the diff text for one file of the merge', async () => {
+    const r = (await h.mergeCommitDiff({ repo: repoId, commit: merge, path: 'conflict.txt' })) as FileDiffResult;
+    expect(r.kind).toBe('diff');
+    if (r.kind === 'diff') {
+      expect(r.text).toContain('conflict.txt');
+      expect(r.text).toContain('resolved');
+      expect(r.nextChunk).toBeNull();
+    }
+  });
+  it('is empty for a clean merge', async () => {
+    expect(await h.mergeCommitDiff({ repo: repoId, commit: cleanMerge })).toEqual({ files: [] });
+  });
+});
+
+describe('listBranches', () => {
+  it('lists branches, the current branch, and a null originHead without a remote', async () => {
+    const r = (await h.listBranches({ repo: repoId })) as BranchList;
+    const names = r.branches.map((b) => b.name);
+    expect(names).toContain('develop');
+    expect(names).toContain('feature/TXT-1');
+    expect(r.current).toBe('feature/TXT-1');
+    expect(r.originHead).toBeNull();
+  });
+  it('reports origin/HEAD once a remote is fetched', async () => {
+    const bare = join(work, 'bare.git');
+    rawGit(work, ['clone', '-q', '--bare', repo.dir, bare]);
+    repo.git('remote', 'add', 'origin', bare);
+    repo.git('fetch', '-q', 'origin');
+    repo.git('remote', 'set-head', 'origin', 'develop');
+    const r = (await h.listBranches({ repo: repoId })) as BranchList;
+    expect(r.originHead).toBe('origin/develop');
+    expect(r.branches.some((b) => b.name === 'origin/develop' && b.kind === 'remote')).toBe(true);
+    expect(r.branches.some((b) => b.name === 'origin/HEAD')).toBe(false);
+  });
+  it('reports current: null on a detached HEAD', async () => {
+    repo.git('checkout', '-q', '--detach', 'HEAD');
+    try {
+      expect(((await h.listBranches({ repo: repoId })) as BranchList).current).toBeNull();
+    } finally {
+      repo.git('checkout', '-q', 'feature/TXT-1');
+    }
+  });
+});
+
+describe('fetch', () => {
+  it('fetches from the remote', async () => {
+    expect(await h.fetch({ repo: repoId })).toEqual({ ok: true });
+  });
+});
+
+describe('roots and discovery', () => {
+  let cfgFile: string;
+  let dirA: string;
+  beforeAll(() => {
+    cfgFile = join(work, 'roots', 'config.json');
+    dirA = join(work, 'rootA');
+    mkdirSync(dirA, { recursive: true });
+    writeFileSync(join(work, 'afile'), 'x');
+  });
+  it('adds, dedupes, persists and removes roots', async () => {
+    const hh = createHandlers({ configFile: cfgFile });
+    expect(await hh.getRoots({})).toEqual([]);
+    expect(await hh.addRoot({ path: dirA })).toEqual([dirA]);
+    expect(await hh.addRoot({ path: dirA })).toEqual([dirA]);
+    expect(await hh.addRoot({ path: join(dirA, '..', 'rootA') })).toEqual([dirA]);
+    expect(loadConfig(cfgFile).roots).toEqual([dirA]);
+    expect(await hh.removeRoot({ path: dirA })).toEqual([]);
+    expect(loadConfig(cfgFile).roots).toEqual([]);
+  });
+  it('rejects relative paths, files and missing dirs with BAD_PARAMS', async () => {
+    const hh = createHandlers({ configFile: cfgFile });
+    for (const path of ['relative/dir', join(work, 'afile'), join(work, 'nope'), '', 7]) {
+      expect(await code(hh.addRoot({ path }))).toBe('BAD_PARAMS');
+    }
+    expect(await code(hh.removeRoot({}))).toBe('BAD_PARAMS');
+  });
+  it('discovers the fixture repo', async () => {
+    const repos = (await h.discoverRepos({})) as Repo[];
+    expect(repos.map((r) => r.id)).toContain(repoId);
+  });
+});
+
+describe('repo errors', () => {
+  it('maps a removed repo to REPO_NOT_FOUND for every repo method', async () => {
+    const gone = mkdtempSync(join(tmpdir(), 'lbr-gone-'));
+    const goneReal = realpathSync(gone);
+    const cfg = join(work, 'gone-config.json');
+    saveConfig(cfg, { roots: [goneReal], gitPath: 'git' });
+    const hh = createHandlers({ configFile: cfg });
+    const id = join(goneReal, 'r', '.git');
+    mkdirSync(id, { recursive: true });
+    rmSync(gone, { recursive: true, force: true });
+    const calls: Array<[string, unknown]> = [
+      ['listBranches', { repo: id }],
+      ['compareSummary', { repo: id, base: 'a', compare: 'b' }],
+      ['fileDiff', { repo: id, from: 'a', to: 'b', path: 'p' }],
+      ['fileContent', { repo: id, rev: 'a', path: 'p' }],
+      ['commitRangeSummary', { repo: id, fromCommit: 'a', toCommit: 'b' }],
+      ['mergeCommitDiff', { repo: id, commit: 'a' }],
+      ['fetch', { repo: id }],
+    ];
+    for (const [name, params] of calls) {
+      expect(await code((hh as Record<string, (p: unknown) => Promise<unknown>>)[name](params)), name).toBe('REPO_NOT_FOUND');
+    }
+  });
+  it('rejects a repo outside the roots with NOT_IN_ROOTS', async () => {
+    const cfg = join(work, 'other-config.json');
+    saveConfig(cfg, { roots: [work], gitPath: 'git' });
+    const hh = createHandlers({ configFile: cfg });
+    expect(await code(hh.listBranches({ repo: repoId }))).toBe('NOT_IN_ROOTS');
+    expect(await code(hh.listBranches({ repo: 5 }))).toBe('BAD_PARAMS');
+  });
+});

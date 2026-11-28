@@ -1,0 +1,363 @@
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import type {
+  BranchList,
+  CompareSummary,
+  FileChange,
+  FileDiffResult,
+  HostInfo,
+  MethodName,
+} from '../../shared/types';
+import { expandHome, loadConfig, resolveRoot, saveConfig, type HostConfig } from './config';
+import { DIFF_FLAGS, HostError, runGit } from './git';
+import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs } from './parse';
+import { discoverRepos, resolveRepo } from './repos';
+
+/** The empty tree: used as `from` when the first selected commit is a root commit. */
+export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+const HOST_VERSION = '0.1.0';
+const CHUNK_BYTES = 900_000;
+const LARGE_DIFF_CACHE_SIZE = 5;
+const BINARY_SNIFF_BYTES = 8000;
+const FETCH_TIMEOUT_MS = 60_000;
+const HEX_SHA = /^[0-9a-fA-F]{4,40}$/;
+
+// ---------------------------------------------------------------------------------------------
+// Param validation
+
+type Params = Record<string, unknown>;
+type Handler = (params: any) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const badParams = (msg: string): HostError => new HostError('BAD_PARAMS', msg);
+
+function asParams(p: unknown): Params {
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) throw badParams('params must be an object');
+  return p as Params;
+}
+
+function reqString(p: Params, key: string): string {
+  const v = p[key];
+  if (typeof v !== 'string' || v === '') throw badParams(`${key} must be a non-empty string`);
+  if (v.includes('\0')) throw badParams(`${key} must not contain NUL`);
+  return v;
+}
+
+/** A repo-relative file path: non-empty, no NUL, no leading slash. Always passed to git after `--`. */
+function relPath(value: unknown, key: string): string {
+  const p: Params = { [key]: value };
+  const s = reqString(p, key);
+  if (s.startsWith('/')) throw badParams(`${key} must be relative to the repository`);
+  return s;
+}
+
+function optRelPath(p: Params, key: string): string | undefined {
+  return p[key] === undefined || p[key] === null ? undefined : relPath(p[key], key);
+}
+
+function optBool(p: Params, key: string): boolean {
+  const v = p[key];
+  if (v === undefined || v === null) return false;
+  if (typeof v !== 'boolean') throw badParams(`${key} must be a boolean`);
+  return v;
+}
+
+function optIndex(p: Params, key: string): number {
+  const v = p[key];
+  if (v === undefined || v === null) return 0;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw badParams(`${key} must be a non-negative integer`);
+  return v;
+}
+
+const isGitFailed = (e: unknown): boolean => e instanceof HostError && e.code === 'GIT_FAILED';
+
+// ---------------------------------------------------------------------------------------------
+// Refs
+
+/**
+ * Resolves a user-supplied ref to a commit SHA, rejecting anything that could be read as a git option,
+ * a range, or a revision expression. The empty tree is accepted as-is.
+ */
+export async function validateRef(gitPath: string, cwd: string, ref: string): Promise<string> {
+  if (typeof ref !== 'string' || ref === '' || ref.startsWith('-') || ref.includes('\0')) {
+    throw new HostError('BAD_REF', `Invalid ref: ${String(ref)}`);
+  }
+  if (ref === EMPTY_TREE) return ref;
+  try {
+    if (!HEX_SHA.test(ref)) {
+      await runGit({ gitPath, cwd, args: ['check-ref-format', '--allow-onelevel', ref] });
+    }
+    const out = await runGit({ gitPath, cwd, args: ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`] });
+    const sha = out.stdout.toString('utf8').trim();
+    if (sha === '') throw new HostError('GIT_FAILED', 'empty rev-parse output');
+    return sha;
+  } catch (e) {
+    if (isGitFailed(e)) throw new HostError('BAD_REF', `Unknown or invalid ref: ${ref}`);
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Git version
+
+/** "git version 2.50.1 (Apple Git-155)" -> "2.50.1". */
+export function parseGitVersion(text: string): string {
+  const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
+  return m ? [m[1], m[2], m[3]].filter((x) => x !== undefined).join('.') : '0.0';
+}
+
+export function versionAtLeast(version: string, major: number, minor: number): boolean {
+  const [maj, min] = version.split('.').map(Number);
+  return maj > major || (maj === major && min >= minor);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diff text chunking
+
+/** [start, end) byte range of chunk `index`, cut on UTF-8 character boundaries; null when out of range. */
+function chunkRange(buf: Buffer, index: number): [number, number] | null {
+  let start = 0;
+  for (let i = 0; ; i++) {
+    let end = Math.min(start + CHUNK_BYTES, buf.length);
+    if (end < buf.length) {
+      let cut = end;
+      while (cut > start && (buf[cut] & 0xc0) === 0x80) cut--; // never start a chunk on a continuation byte
+      if (cut > start) end = cut;
+    }
+    if (i === index) return [start, end];
+    if (end >= buf.length) return null;
+    start = end;
+  }
+}
+
+function diffResult(buf: Buffer, allowLarge: boolean, chunk: number): FileDiffResult {
+  if (buf.length > CHUNK_BYTES && !allowLarge) return { kind: 'tooLarge', bytes: buf.length };
+  const range = chunkRange(buf, chunk);
+  if (range === null) throw badParams('chunk is out of range');
+  const [start, end] = range;
+  return { kind: 'diff', text: buf.toString('utf8', start, end), nextChunk: end < buf.length ? chunk + 1 : null };
+}
+
+// ---------------------------------------------------------------------------------------------
+
+export function createHandlers(ctx: { configFile: string }): Record<MethodName, Handler> {
+  const versions = new Map<string, string>();
+  const largeDiffs = new Map<string, Buffer>(); // insertion order = recency
+
+  async function gitVersion(gitPath: string): Promise<string> {
+    let v = versions.get(gitPath);
+    if (v === undefined) {
+      const out = await runGit({ gitPath, cwd: process.cwd(), args: ['--version'] });
+      v = parseGitVersion(out.stdout.toString('utf8'));
+      versions.set(gitPath, v);
+    }
+    return v;
+  }
+
+  async function openRepo(repoId: string) {
+    const cfg = loadConfig(ctx.configFile);
+    const { path } = await resolveRepo(cfg, repoId);
+    const git = (args: string[], opts: { timeoutMs?: number } = {}) => runGit({ gitPath: cfg.gitPath, cwd: path, args, ...opts });
+    const ref = (r: string) => validateRef(cfg.gitPath, path, r);
+    return { cfg, git, ref };
+  }
+  type Repo = Awaited<ReturnType<typeof openRepo>>;
+
+  async function listFiles(r: Repo, rangeArgs: string[]): Promise<FileChange[]> {
+    const out = await r.git(['diff', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, ...rangeArgs, '--']);
+    return parseRawNumstat(out.stdout);
+  }
+
+  /** Runs `produce` unless this exact large diff is cached; only diffs that need chunking are retained. */
+  async function diffBuffer(key: string, produce: () => Promise<Buffer>): Promise<Buffer> {
+    const hit = largeDiffs.get(key);
+    if (hit) {
+      largeDiffs.delete(key);
+      largeDiffs.set(key, hit);
+      return hit;
+    }
+    const buf = await produce();
+    if (buf.length > CHUNK_BYTES) {
+      largeDiffs.set(key, buf);
+      while (largeDiffs.size > LARGE_DIFF_CACHE_SIZE) largeDiffs.delete(largeDiffs.keys().next().value as string);
+    }
+    return buf;
+  }
+
+  function roots(cfg: HostConfig): string[] {
+    return [...cfg.roots];
+  }
+
+  const handlers: Record<MethodName, Handler> = {
+    async hostInfo(): Promise<HostInfo> {
+      const cfg = loadConfig(ctx.configFile);
+      const gv = await gitVersion(cfg.gitPath);
+      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36) };
+    },
+
+    async getRoots(): Promise<string[]> {
+      return roots(loadConfig(ctx.configFile));
+    },
+
+    async addRoot(params): Promise<string[]> {
+      const raw = reqString(asParams(params), 'path');
+      const expanded = expandHome(raw);
+      if (!isAbsolute(expanded)) throw badParams('path must be absolute');
+      let real: string;
+      try {
+        real = realpathSync(expanded);
+        if (!statSync(real).isDirectory()) throw new Error('not a directory');
+      } catch {
+        throw badParams(`Not an existing directory: ${raw}`);
+      }
+      const cfg = loadConfig(ctx.configFile);
+      if (!cfg.roots.some((r) => r === real || resolveRoot(r) === real)) {
+        cfg.roots.push(real);
+        saveConfig(ctx.configFile, cfg);
+      }
+      return roots(cfg);
+    },
+
+    async removeRoot(params): Promise<string[]> {
+      const raw = reqString(asParams(params), 'path');
+      const target = resolveRoot(raw);
+      const cfg = loadConfig(ctx.configFile);
+      const kept = cfg.roots.filter((r) => r !== raw && (target === null || resolveRoot(r) !== target));
+      if (kept.length !== cfg.roots.length) saveConfig(ctx.configFile, { ...cfg, roots: kept });
+      return kept;
+    },
+
+    async discoverRepos() {
+      return discoverRepos(loadConfig(ctx.configFile));
+    },
+
+    async listBranches(params): Promise<BranchList> {
+      const repoId = reqString(asParams(params), 'repo');
+      const r = await openRepo(repoId);
+      const refs = await r.git(['for-each-ref', '--sort=-committerdate', `--format=${FOR_EACH_REF_FORMAT}`, 'refs/heads', 'refs/remotes']);
+      const symbolic = async (ref: string): Promise<string | null> => {
+        try {
+          const out = await r.git(['symbolic-ref', '--short', '-q', ref]);
+          return out.stdout.toString('utf8').trim() || null;
+        } catch (e) {
+          if (isGitFailed(e)) return null; // detached HEAD / no origin/HEAD
+          throw e;
+        }
+      };
+      const [current, originHead] = await Promise.all([symbolic('HEAD'), symbolic('refs/remotes/origin/HEAD')]);
+      return { branches: parseRefs(refs.stdout.toString('utf8')), current, originHead };
+    },
+
+    async compareSummary(params): Promise<CompareSummary> {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const base = reqString(p, 'base');
+      const compare = reqString(p, 'compare');
+      const r = await openRepo(repoId);
+      const [baseSha, compareSha] = [await r.ref(base), await r.ref(compare)];
+      let mergeBase: string;
+      try {
+        mergeBase = (await r.git(['merge-base', baseSha, compareSha])).stdout.toString('utf8').trim();
+      } catch (e) {
+        if (isGitFailed(e)) throw new HostError('NO_MERGE_BASE', `No merge base between ${base} and ${compare}`);
+        throw e;
+      }
+      const log = await r.git(['log', '--topo-order', '--no-show-signature', `--format=${LOG_FORMAT}`, `${baseSha}..${compareSha}`, '--']);
+      const files = await listFiles(r, [`${baseSha}...${compareSha}`]);
+      return { mergeBase, baseSha, compareSha, commits: parseLog(log.stdout.toString('utf8')), files };
+    },
+
+    async fileDiff(params): Promise<FileDiffResult> {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const [from, to] = [reqString(p, 'from'), reqString(p, 'to')];
+      const path = relPath(p.path, 'path');
+      const oldPath = optRelPath(p, 'oldPath');
+      const allowLarge = optBool(p, 'allowLarge');
+      const chunk = optIndex(p, 'chunk');
+      const r = await openRepo(repoId);
+      const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
+      const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
+      const key = JSON.stringify(['diff', r.cfg.gitPath, repoId, fromSha, toSha, paths]);
+      const buf = await diffBuffer(key, async () => {
+        const out = await r.git(['--literal-pathspecs', 'diff', '-M', '--unified=3', ...DIFF_FLAGS, fromSha, toSha, '--', ...paths]);
+        return out.stdout;
+      });
+      return diffResult(buf, allowLarge, chunk);
+    },
+
+    async fileContent(params) {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const rev = reqString(p, 'rev');
+      const path = relPath(p.path, 'path');
+      const r = await openRepo(repoId);
+      const sha = await r.ref(rev);
+      const size = Number((await r.git(['cat-file', '-s', `${sha}:${path}`])).stdout.toString('utf8').trim());
+      if (size > CHUNK_BYTES) throw new HostError('GIT_FAILED', `File is too large to display (${size} bytes): ${path}`);
+      const out = await r.git(['show', ...DIFF_FLAGS, `${sha}:${path}`]);
+      if (out.stdout.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { binary: true };
+      return { text: out.stdout.toString('utf8') };
+    },
+
+    async commitRangeSummary(params) {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const [fromCommit, toCommit] = [reqString(p, 'fromCommit'), reqString(p, 'toCommit')];
+      const r = await openRepo(repoId);
+      const [fromSha, to] = [await r.ref(fromCommit), await r.ref(toCommit)];
+      let from = EMPTY_TREE;
+      try {
+        const parent = await r.git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${fromSha}^`]);
+        from = parent.stdout.toString('utf8').trim() || EMPTY_TREE;
+      } catch (e) {
+        if (!isGitFailed(e)) throw e; // no parent: a root commit
+      }
+      return { files: await listFiles(r, [from, to]), from, to };
+    },
+
+    async mergeCommitDiff(params) {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const commit = reqString(p, 'commit');
+      const path = optRelPath(p, 'path');
+      const allowLarge = optBool(p, 'allowLarge');
+      const chunk = optIndex(p, 'chunk');
+      const r = await openRepo(repoId);
+      const sha = await r.ref(commit);
+      const remerge = versionAtLeast(await gitVersion(r.cfg.gitPath), 2, 36);
+      const mode = remerge ? '--remerge-diff' : '--cc';
+
+      if (path !== undefined) {
+        const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, path]);
+        const buf = await diffBuffer(key, async () => {
+          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', ...DIFF_FLAGS, sha, '--', path]);
+          return out.stdout;
+        });
+        return diffResult(buf, allowLarge, chunk);
+      }
+
+      if (remerge) {
+        const out = await r.git(['show', '--remerge-diff', '--format=', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, sha, '--']);
+        return { files: parseRawNumstat(out.stdout) };
+      }
+      // Old git: --cc raw output is a combined format our parser does not read, so list names only.
+      const out = await r.git(['show', '--cc', '--format=', '--name-only', '-z', ...DIFF_FLAGS, sha, '--']);
+      const zero = '0'.repeat(40);
+      const files: FileChange[] = out.stdout
+        .toString('utf8')
+        .split('\0')
+        .filter((n) => n !== '')
+        .map((name) => ({ path: name, oldPath: null, status: 'M', additions: 0, deletions: 0, oldBlob: zero, newBlob: zero }));
+      return { files };
+    },
+
+    async fetch(params) {
+      const repoId = reqString(asParams(params), 'repo');
+      const r = await openRepo(repoId);
+      await r.git(['fetch', '--prune'], { timeoutMs: FETCH_TIMEOUT_MS });
+      return { ok: true };
+    },
+  };
+  return handlers;
+}
