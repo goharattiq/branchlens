@@ -8,7 +8,8 @@
     "typecheck": "tsc -p host --noEmit && tsc -p extension --noEmit",
     "build:ext": "vite build --config extension/vite.config.mts",
     "build": "npm run build:host && npm run build:ext",
-    "test:install": "bash install/test-install.sh"
+    "test:install": "bash install/test-install.sh",
+    "test:e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
@@ -20,6 +21,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "jsdom": "^25.0.1",
+    "playwright-core": "^1.65.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^5.9.3",
