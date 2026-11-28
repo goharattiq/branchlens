@@ -1,0 +1,245 @@
+/*
+ * GitHub Primer colour, type and shape tokens.
+ *
+ * Theme resolution:
+ *   1. `:root` holds the light values.
+ *   2. The system scheme switches to dark unless the user forced light (`data-theme="light"`).
+ *   3. `data-theme="dark"` forces dark whatever the system says.
+ * `data-theme` is set on <html> by lib/theme.ts; no attribute means "follow the system".
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Type */
+  --fontStack-system: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --fontStack-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --text-body: 14px;
+  --text-small: 12px;
+  --text-title: 20px;
+
+  /* Shape and motion */
+  --radius-small: 3px;
+  --radius: 6px;
+  --radius-large: 12px;
+  --radius-full: 999px;
+  --control-height: 28px;
+  --motion: 150ms cubic-bezier(0.33, 1, 0.68, 1);
+
+  /* Canvas */
+  --bgColor-default: #ffffff;
+  --bgColor-muted: #f6f8fa;
+  --bgColor-inset: #f6f8fa;
+  --bgColor-neutral-muted: #818b981f;
+  --overlay-bgColor: #ffffff;
+  --overlay-backdrop: #c8d1da66;
+
+  /* Text */
+  --fgColor-default: #1f2328;
+  --fgColor-muted: #59636e;
+  --fgColor-onEmphasis: #ffffff;
+  --fgColor-accent: #0969da;
+  --fgColor-success: #1a7f37;
+  --fgColor-danger: #d1242f;
+  --fgColor-attention: #9a6700;
+  --fgColor-done: #8250df;
+
+  /* Borders */
+  --borderColor-default: #d1d9e0;
+  --borderColor-muted: #d1d9e0b3;
+  --borderColor-accent-emphasis: #0969da;
+  --borderColor-danger-muted: #ff818266;
+  --borderColor-attention-muted: #d4a72c66;
+  --borderColor-accent-muted: #54aeff66;
+
+  /* Emphasis and muted fills */
+  --bgColor-accent-emphasis: #0969da;
+  --bgColor-accent-muted: #ddf4ff;
+  --bgColor-success-emphasis: #1f883d;
+  --bgColor-success-emphasis-hover: #1c8139;
+  --bgColor-success-muted: #dafbe1;
+  --bgColor-danger-emphasis: #cf222e;
+  --bgColor-danger-muted: #ffebe9;
+  --bgColor-attention-muted: #fff8c5;
+  --bgColor-done-emphasis: #8250df;
+  --bgColor-done-muted: #fbefff;
+
+  /* Controls */
+  --control-bgColor-rest: #f6f8fa;
+  --control-bgColor-hover: #eff2f5;
+  --control-bgColor-active: #e6eaef;
+  --control-transparent-bgColor-hover: #818b981a;
+  --control-transparent-bgColor-selected: #818b9826;
+  --control-borderColor: #d1d9e0;
+
+  --focus-outlineColor: #0969da;
+  --shadow-floating: 0 0 0 1px #d1d9e080, 0 6px 12px -3px #25292e0a, 0 6px 18px 0 #25292e1f;
+
+  /* Diff */
+  --diff-add-bg: #dafbe1;
+  --diff-add-num-bg: #aceebb;
+  --diff-del-bg: #ffebe9;
+  --diff-del-num-bg: #ffcecb;
+  --diff-hunk-bg: #ddf4ff;
+  --diff-hunk-fg: #59636e;
+  --diff-empty-bg: #f6f8fa;
+  --diffstat-neutral: #d1d9e0;
+
+  /* Syntax */
+  --hl-keyword: #cf222e;
+  --hl-string: #0a3069;
+  --hl-comment: #59636e;
+  --hl-title: #6639ba;
+  --hl-number: #0550ae;
+  --hl-builtin: #953800;
+  --hl-tag: #116329;
+  --hl-addition: #116329;
+  --hl-deletion: #82071e;
+
+  /* Skeleton shimmer */
+  --skeleton-base: #818b9826;
+  --skeleton-shine: #818b9814;
+}
+
+/* Dark values, applied by the two selectors below. Keep both blocks identical. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bgColor-default: #0d1117;
+    --bgColor-muted: #161b22;
+    --bgColor-inset: #010409;
+    --bgColor-neutral-muted: #6e768166;
+    --overlay-bgColor: #161b22;
+    --overlay-backdrop: #010409b3;
+
+    --fgColor-default: #e6edf3;
+    --fgColor-muted: #8b949e;
+    --fgColor-onEmphasis: #ffffff;
+    --fgColor-accent: #58a6ff;
+    --fgColor-success: #3fb950;
+    --fgColor-danger: #f85149;
+    --fgColor-attention: #d29922;
+    --fgColor-done: #a371f7;
+
+    --borderColor-default: #30363d;
+    --borderColor-muted: #21262d;
+    --borderColor-accent-emphasis: #1f6feb;
+    --borderColor-danger-muted: #f8514966;
+    --borderColor-attention-muted: #bb800966;
+    --borderColor-accent-muted: #388bfd66;
+
+    --bgColor-accent-emphasis: #1f6feb;
+    --bgColor-accent-muted: #388bfd1a;
+    --bgColor-success-emphasis: #238636;
+    --bgColor-success-emphasis-hover: #2ea043;
+    --bgColor-success-muted: #2ea04326;
+    --bgColor-danger-emphasis: #da3633;
+    --bgColor-danger-muted: #f851491a;
+    --bgColor-attention-muted: #bb800926;
+    --bgColor-done-emphasis: #8957e5;
+    --bgColor-done-muted: #a371f726;
+
+    --control-bgColor-rest: #21262d;
+    --control-bgColor-hover: #30363d;
+    --control-bgColor-active: #3a414a;
+    --control-transparent-bgColor-hover: #b1bac41f;
+    --control-transparent-bgColor-selected: #b1bac433;
+    --control-borderColor: #30363d;
+
+    --focus-outlineColor: #1f6feb;
+    --shadow-floating: 0 0 0 1px #30363d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
+
+    --diff-add-bg: #2ea04326;
+    --diff-add-num-bg: #3fb9504d;
+    --diff-del-bg: #f8514926;
+    --diff-del-num-bg: #f851494d;
+    --diff-hunk-bg: #388bfd1a;
+    --diff-hunk-fg: #8b949e;
+    --diff-empty-bg: #161b22;
+    --diffstat-neutral: #30363d;
+
+    --hl-keyword: #ff7b72;
+    --hl-string: #a5d6ff;
+    --hl-comment: #8b949e;
+    --hl-title: #d2a8ff;
+    --hl-number: #79c0ff;
+    --hl-builtin: #ffa657;
+    --hl-tag: #7ee787;
+    --hl-addition: #aff5b4;
+    --hl-deletion: #ffdcd7;
+
+    --skeleton-base: #b1bac41f;
+    --skeleton-shine: #b1bac40f;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bgColor-default: #0d1117;
+  --bgColor-muted: #161b22;
+  --bgColor-inset: #010409;
+  --bgColor-neutral-muted: #6e768166;
+  --overlay-bgColor: #161b22;
+  --overlay-backdrop: #010409b3;
+
+  --fgColor-default: #e6edf3;
+  --fgColor-muted: #8b949e;
+  --fgColor-onEmphasis: #ffffff;
+  --fgColor-accent: #58a6ff;
+  --fgColor-success: #3fb950;
+  --fgColor-danger: #f85149;
+  --fgColor-attention: #d29922;
+  --fgColor-done: #a371f7;
+
+  --borderColor-default: #30363d;
+  --borderColor-muted: #21262d;
+  --borderColor-accent-emphasis: #1f6feb;
+  --borderColor-danger-muted: #f8514966;
+  --borderColor-attention-muted: #bb800966;
+  --borderColor-accent-muted: #388bfd66;
+
+  --bgColor-accent-emphasis: #1f6feb;
+  --bgColor-accent-muted: #388bfd1a;
+  --bgColor-success-emphasis: #238636;
+  --bgColor-success-emphasis-hover: #2ea043;
+  --bgColor-success-muted: #2ea04326;
+  --bgColor-danger-emphasis: #da3633;
+  --bgColor-danger-muted: #f851491a;
+  --bgColor-attention-muted: #bb800926;
+  --bgColor-done-emphasis: #8957e5;
+  --bgColor-done-muted: #a371f726;
+
+  --control-bgColor-rest: #21262d;
+  --control-bgColor-hover: #30363d;
+  --control-bgColor-active: #3a414a;
+  --control-transparent-bgColor-hover: #b1bac41f;
+  --control-transparent-bgColor-selected: #b1bac433;
+  --control-borderColor: #30363d;
+
+  --focus-outlineColor: #1f6feb;
+  --shadow-floating: 0 0 0 1px #30363d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
+
+  --diff-add-bg: #2ea04326;
+  --diff-add-num-bg: #3fb9504d;
+  --diff-del-bg: #f8514926;
+  --diff-del-num-bg: #f851494d;
+  --diff-hunk-bg: #388bfd1a;
+  --diff-hunk-fg: #8b949e;
+  --diff-empty-bg: #161b22;
+  --diffstat-neutral: #30363d;
+
+  --hl-keyword: #ff7b72;
+  --hl-string: #a5d6ff;
+  --hl-comment: #8b949e;
+  --hl-title: #d2a8ff;
+  --hl-number: #79c0ff;
+  --hl-builtin: #ffa657;
+  --hl-tag: #7ee787;
+  --hl-addition: #aff5b4;
+  --hl-deletion: #ffdcd7;
+
+  --skeleton-base: #b1bac41f;
+  --skeleton-shine: #b1bac40f;
+}

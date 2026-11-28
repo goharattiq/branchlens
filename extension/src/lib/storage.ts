@@ -7,7 +7,8 @@ export interface StorageShape {
   rulesGlobal: string[] | null; // null = never set → seed defaults
   rulesRepo: Record<string, string[]>;
   viewed: Record<string, string>; // key from viewedKey() → blob SHA
-  prefs: { diffMode: 'split' | 'unified' };
+  /** `theme` is absent until the user picks one; absent means follow the system. */
+  prefs: { diffMode: 'split' | 'unified'; theme?: 'system' | 'light' | 'dark' };
 }
 
 const defaults: { [K in keyof StorageShape]: () => StorageShape[K] } = {
