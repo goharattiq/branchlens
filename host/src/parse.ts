@@ -1,0 +1,104 @@
+import type { Branch, Commit, FileChange, FileStatus } from '../../shared/types';
+
+/** Format for `git log`; fields are NUL-separated and records end with 0x1e. */
+export const LOG_FORMAT = '%H%x00%P%x00%an%x00%at%x00%s%x00%b%x1e';
+
+/** Format for `git for-each-ref`; fields are NUL-separated, records newline-separated. */
+export const FOR_EACH_REF_FORMAT = '%(refname)%00%(committerdate:unix)%00%(worktreepath)';
+
+interface RawRecord {
+  status: FileStatus;
+  path: string;
+  oldPath: string | null;
+  oldBlob: string;
+  newBlob: string;
+}
+
+/**
+ * Parses `git diff --raw --numstat -M -z --no-abbrev` output: all raw records first,
+ * then all numstat records in the same order. Joined by index.
+ */
+export function parseRawNumstat(z: Buffer): FileChange[] {
+  const tokens = z.toString('utf8').split('\0');
+  if (tokens[tokens.length - 1] === '') tokens.pop();
+
+  let i = 0;
+  const raws: RawRecord[] = [];
+  while (i < tokens.length && tokens[i].startsWith(':')) {
+    // ":<om> <nm> <oblob> <nblob> <S>[score]"
+    const [, , oldBlob, newBlob, statusField] = tokens[i++].split(' ');
+    const status = statusField[0] as FileStatus;
+    if (status === 'R' || status === 'C') {
+      const oldPath = tokens[i++];
+      raws.push({ status, path: tokens[i++], oldPath, oldBlob, newBlob });
+    } else {
+      raws.push({ status, path: tokens[i++], oldPath: null, oldBlob, newBlob });
+    }
+  }
+
+  const files: FileChange[] = [];
+  for (const raw of raws) {
+    const tokenText = tokens[i++];
+    const firstTab = tokenText.indexOf('\t');
+    const secondTab = tokenText.indexOf('\t', firstTab + 1);
+    const add = tokenText.slice(0, firstTab);
+    const del = tokenText.slice(firstTab + 1, secondTab);
+    const pathField = tokenText.slice(secondTab + 1);
+    // Renames/copies emit an empty path field followed by separate old and new path tokens.
+    if (pathField === '') i += 2;
+    files.push({
+      path: raw.path,
+      oldPath: raw.oldPath,
+      status: raw.status,
+      additions: add === '-' ? null : Number(add),
+      deletions: del === '-' ? null : Number(del),
+      oldBlob: raw.oldBlob,
+      newBlob: raw.newBlob,
+    });
+  }
+  return files;
+}
+
+export function parseLog(out: string): Commit[] {
+  const commits: Commit[] = [];
+  for (const record of out.split('\x1e')) {
+    const text = record.replace(/^\n/, '');
+    if (text === '') continue;
+    const [sha, parentField, authorName, at, subject, body = ''] = text.split('\0');
+    const parents = parentField === '' ? [] : parentField.split(' ');
+    commits.push({
+      sha,
+      parents,
+      subject,
+      body: body.trim(),
+      authorName,
+      authorTime: Number(at),
+      isMerge: parents.length > 1,
+    });
+  }
+  return commits;
+}
+
+const REMOTE_HEAD = /^refs\/remotes\/[^/]+\/HEAD$/;
+
+export function parseRefs(out: string): Branch[] {
+  const branches: Branch[] = [];
+  for (const line of out.split('\n')) {
+    if (line === '') continue;
+    const [refname, time, worktree = ''] = line.split('\0');
+    if (REMOTE_HEAD.test(refname)) continue;
+    let kind: Branch['kind'];
+    let name: string;
+    if (refname.startsWith('refs/heads/')) {
+      kind = 'local';
+      name = refname.slice('refs/heads/'.length);
+    } else if (refname.startsWith('refs/remotes/')) {
+      kind = 'remote';
+      name = refname.slice('refs/remotes/'.length);
+    } else {
+      continue;
+    }
+    branches.push({ name, kind, lastCommitTime: Number(time), worktreePath: worktree === '' ? null : worktree });
+  }
+  return branches;
+}
