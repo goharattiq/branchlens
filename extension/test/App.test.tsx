@@ -334,8 +334,9 @@ describe('App: selection, persistence and URL', () => {
     history.replaceState(null, '', `/?repo=${encodeURIComponent(repoA.id)}&base=main&compare=deleted-branch&tab=files`);
     render(<App />);
     await screen.findByText(SUMMARY);
+    // The mock answers compareSummary for any refs, so the summary can show before the invalid compare is repaired.
+    await waitFor(() => expect(pickerButton('Compare').textContent).toContain('wip'));
     expect(pickerButton('Base').textContent).toContain('main');
-    expect(pickerButton('Compare').textContent).toContain('wip');
     expect(new URLSearchParams(location.search).get('tab')).toBe('files');
   });
 
