@@ -5,12 +5,28 @@
   "scripts": {
     "test": "vitest run",
     "build:host": "tsc -p host",
-    "build:ext": "vite build --config extension/vite.config.ts",
+    "typecheck": "tsc -p host --noEmit && tsc -p extension --noEmit",
+    "build:ext": "vite build --config extension/vite.config.mts",
     "build": "npm run build:host && npm run build:ext"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
+    "@types/chrome": "^0.3.9",
     "@types/node": "^20.19.43",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "jsdom": "^25.0.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "typescript": "^5.9.3",
+    "vite": "^5.4.21",
     "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "highlight.js": "^11.12.0",
+    "ignore": "^6.0.2"
   }
 }
