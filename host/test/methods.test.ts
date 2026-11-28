@@ -73,6 +73,7 @@ beforeAll(async () => {
   git('checkout', '-q', '-b', 'big', 'develop');
   write('bigA.txt', 'ééééééé\n'.repeat(125_000));
   write('bigB.txt', 'xééééééé\n'.repeat(110_000));
+  write('ctrl.txt', '"\t"\x01\n'.repeat(250_000)); // JSON-escapes to ~2.5x its size
   bigSha = commit('big');
   git('checkout', '-q', 'develop');
 
@@ -227,8 +228,8 @@ describe('fileDiff', () => {
         const r = (await h.fileDiff({ ...base, allowLarge: true, chunk })) as FileDiffResult;
         if (r.kind !== 'diff') throw new Error('expected diff');
         expect(r.text).not.toContain('�');
-        expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(900_000);
-        if (r.nextChunk !== null && Buffer.byteLength(r.text) < 900_000) sawBackoff = true;
+        expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(512_000);
+        if (r.nextChunk !== null && Buffer.byteLength(r.text) < 512_000) sawBackoff = true;
         pieces.push(r.text);
         chunk = r.nextChunk;
       }
@@ -237,6 +238,31 @@ describe('fileDiff', () => {
       expect(await code(h.fileDiff({ ...base, allowLarge: true, chunk: pieces.length }))).toBe('BAD_PARAMS');
     }
     expect(sawBackoff).toBe(true);
+  });
+});
+
+describe('fileDiff framing limit', () => {
+  it('keeps every framed chunk of a heavily escaped diff under 1,000,000 bytes', async () => {
+    const expected = rawGit(repo.dir, ['diff', '-M', '--unified=3', ...DIFF_FLAGS, c2, bigSha, '--', 'ctrl.txt']);
+    expect(expected.length).toBeGreaterThan(1_400_000);
+    const base = { repo: repoId, from: c2, to: bigSha, path: 'ctrl.txt', allowLarge: true };
+
+    const texts: string[] = [];
+    const sizes: number[] = [];
+    let chunk: number | null = 0;
+    while (chunk !== null) {
+      const r = (await h.fileDiff({ ...base, chunk })) as FileDiffResult;
+      if (r.kind !== 'diff') throw new Error('expected diff');
+      sizes.push(Buffer.byteLength(JSON.stringify({ id: Number.MAX_SAFE_INTEGER, result: r })));
+      texts.push(r.text);
+      chunk = r.nextChunk;
+    }
+    expect(Buffer.from(texts.join('')).equals(expected)).toBe(true);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(1_000_000);
+    expect(texts.some((t) => Buffer.byteLength(t) < 512_000 && t !== texts[texts.length - 1])).toBe(true); // halved
+    // chunk n is stable: asking again returns the same slice
+    const again = (await h.fileDiff({ ...base, chunk: 1 })) as { text: string };
+    expect(again.text).toBe(texts[1]);
   });
 });
 

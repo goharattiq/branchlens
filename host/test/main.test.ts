@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { saveConfig } from '../src/config';
 import { encodeMessage, MessageReader } from '../src/framing';
+import { makeRepo } from './fixture';
 import type { RpcResponse } from '../../shared/types';
 
 const repoRoot = resolve(__dirname, '..', '..');
@@ -58,6 +60,27 @@ describe('main (stdio entry point)', () => {
   it('maps handler failures to error responses', async () => {
     const { responses } = await run(encodeMessage({ id: 9, method: 'listBranches', params: {} }), 1);
     expect(responses).toEqual([{ id: 9, error: { code: 'BAD_PARAMS', message: expect.any(String) } }]);
+  });
+
+  it('sends heavily escaped diff chunks as successful, in-limit frames', async () => {
+    const repo = await makeRepo();
+    try {
+      repo.write('ctrl.txt', '"\t"\x01\n'.repeat(250_000));
+      const sha = repo.commit('ctrl');
+      const dir = realpathSync(repo.dir);
+      saveConfig(join(tmp, 'config.json'), { roots: [dir], gitPath: 'git' });
+      const params = { repo: join(dir, '.git'), from: '4b825dc642cb6eb9a060e54bf8d69288fbee4904', to: sha, path: 'ctrl.txt', allowLarge: true };
+      const input = Buffer.concat([0, 1, 2].map((chunk) => encodeMessage({ id: chunk + 1, method: 'fileDiff', params: { ...params, chunk } })));
+      const { responses, code } = await run(input, 3);
+      expect(code).toBe(0);
+      for (const r of responses) {
+        expect('result' in r, JSON.stringify(r).slice(0, 200)).toBe(true);
+        expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThanOrEqual(1_000_000);
+      }
+    } finally {
+      rmSync(repo.dir, { recursive: true, force: true });
+      saveConfig(join(tmp, 'config.json'), { roots: [], gitPath: 'git' });
+    }
   });
 
   it('exits non-zero on an undecodable frame, logging to stderr only', async () => {

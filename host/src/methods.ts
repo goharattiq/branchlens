@@ -17,7 +17,10 @@ import { discoverRepos, resolveRepo } from './repos';
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 const HOST_VERSION = '0.1.0';
-const CHUNK_BYTES = 900_000;
+const TOO_LARGE_BYTES = 900_000; // diffs above this need allowLarge
+const CHUNK_BYTES = 512_000; // starting chunk size, halved while the framed response exceeds the limit
+const MIN_CHUNK_BYTES = 4;
+const MAX_FRAMED_BYTES = 1_000_000; // headroom under Chrome's 1 MB native messaging limit
 const LARGE_DIFF_CACHE_SIZE = 5;
 const BINARY_SNIFF_BYTES = 8000;
 const FETCH_TIMEOUT_MS = 60_000;
@@ -114,35 +117,63 @@ export function versionAtLeast(version: string, major: number, minor: number): b
 // ---------------------------------------------------------------------------------------------
 // Diff text chunking
 
-/** [start, end) byte range of chunk `index`, cut on UTF-8 character boundaries; null when out of range. */
-function chunkRange(buf: Buffer, index: number): [number, number] | null {
-  let start = 0;
-  for (let i = 0; ; i++) {
-    let end = Math.min(start + CHUNK_BYTES, buf.length);
-    if (end < buf.length) {
-      let cut = end;
-      while (cut > start && (buf[cut] & 0xc0) === 0x80) cut--; // never start a chunk on a continuation byte
-      if (cut > start) end = cut;
-    }
-    if (i === index) return [start, end];
-    if (end >= buf.length) return null;
-    start = end;
-  }
+/** A diff's raw bytes plus the end offset of each response chunk (computed once, so chunk n is stable). */
+interface DiffText {
+  buf: Buffer;
+  ends: number[];
 }
 
-function diffResult(buf: Buffer, allowLarge: boolean, chunk: number): FileDiffResult {
-  if (buf.length > CHUNK_BYTES && !allowLarge) return { kind: 'tooLarge', bytes: buf.length };
-  const range = chunkRange(buf, chunk);
-  if (range === null) throw badParams('chunk is out of range');
-  const [start, end] = range;
-  return { kind: 'diff', text: buf.toString('utf8', start, end), nextChunk: end < buf.length ? chunk + 1 : null };
+/** Worst-case framed size of a diff response: a max-width id and a 5-digit nextChunk. */
+function framedSize(text: string): number {
+  const res = { id: Number.MAX_SAFE_INTEGER, result: { kind: 'diff', text, nextChunk: 99_999 } };
+  return Buffer.byteLength(JSON.stringify(res));
+}
+
+/** Moves `end` back so the next chunk does not start on a UTF-8 continuation byte. */
+function utf8Boundary(buf: Buffer, start: number, end: number): number {
+  if (end >= buf.length) return buf.length;
+  let cut = end;
+  while (cut > start && (buf[cut] & 0xc0) === 0x80) cut--;
+  return cut > start ? cut : end;
+}
+
+/**
+ * Splits `buf` into chunks whose JSON-framed response stays within MAX_FRAMED_BYTES. Each chunk starts at
+ * CHUNK_BYTES and is halved until it fits (control characters and quotes expand when escaped).
+ */
+function computeChunkEnds(buf: Buffer): number[] {
+  const ends: number[] = [];
+  let start = 0;
+  do {
+    let size = CHUNK_BYTES;
+    let end: number;
+    for (;;) {
+      end = utf8Boundary(buf, start, Math.min(start + size, buf.length));
+      if (size <= MIN_CHUNK_BYTES || framedSize(buf.toString('utf8', start, end)) <= MAX_FRAMED_BYTES) break;
+      size = Math.floor(size / 2);
+    }
+    ends.push(end);
+    start = end;
+  } while (start < buf.length);
+  return ends;
+}
+
+function diffResult(d: DiffText, allowLarge: boolean, chunk: number): FileDiffResult {
+  if (d.buf.length > TOO_LARGE_BYTES && !allowLarge) return { kind: 'tooLarge', bytes: d.buf.length };
+  if (chunk >= d.ends.length) throw badParams('chunk is out of range');
+  const start = chunk === 0 ? 0 : d.ends[chunk - 1];
+  return {
+    kind: 'diff',
+    text: d.buf.toString('utf8', start, d.ends[chunk]),
+    nextChunk: chunk + 1 < d.ends.length ? chunk + 1 : null,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
 
 export function createHandlers(ctx: { configFile: string }): Record<MethodName, Handler> {
   const versions = new Map<string, string>();
-  const largeDiffs = new Map<string, Buffer>(); // insertion order = recency
+  const largeDiffs = new Map<string, DiffText>(); // insertion order = recency
 
   async function gitVersion(gitPath: string): Promise<string> {
     let v = versions.get(gitPath);
@@ -168,8 +199,8 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     return parseRawNumstat(out.stdout);
   }
 
-  /** Runs `produce` unless this exact large diff is cached; only diffs that need chunking are retained. */
-  async function diffBuffer(key: string, produce: () => Promise<Buffer>): Promise<Buffer> {
+  /** Runs `produce` unless this exact large diff is cached; only diffs above the large threshold are retained. */
+  async function diffText(key: string, produce: () => Promise<Buffer>): Promise<DiffText> {
     const hit = largeDiffs.get(key);
     if (hit) {
       largeDiffs.delete(key);
@@ -177,11 +208,12 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       return hit;
     }
     const buf = await produce();
-    if (buf.length > CHUNK_BYTES) {
-      largeDiffs.set(key, buf);
+    const d: DiffText = { buf, ends: computeChunkEnds(buf) };
+    if (buf.length > TOO_LARGE_BYTES) {
+      largeDiffs.set(key, d);
       while (largeDiffs.size > LARGE_DIFF_CACHE_SIZE) largeDiffs.delete(largeDiffs.keys().next().value as string);
     }
-    return buf;
+    return d;
   }
 
   function roots(cfg: HostConfig): string[] {
@@ -279,11 +311,11 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
       const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
       const key = JSON.stringify(['diff', r.cfg.gitPath, repoId, fromSha, toSha, paths]);
-      const buf = await diffBuffer(key, async () => {
+      const d = await diffText(key, async () => {
         const out = await r.git(['--literal-pathspecs', 'diff', '-M', '--unified=3', ...DIFF_FLAGS, fromSha, toSha, '--', ...paths]);
         return out.stdout;
       });
-      return diffResult(buf, allowLarge, chunk);
+      return diffResult(d, allowLarge, chunk);
     },
 
     async fileContent(params) {
@@ -294,7 +326,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const r = await openRepo(repoId);
       const sha = await r.ref(rev);
       const size = Number((await r.git(['cat-file', '-s', `${sha}:${path}`])).stdout.toString('utf8').trim());
-      if (size > CHUNK_BYTES) throw new HostError('GIT_FAILED', `File is too large to display (${size} bytes): ${path}`);
+      if (size > TOO_LARGE_BYTES) throw new HostError('GIT_FAILED', `File is too large to display (${size} bytes): ${path}`);
       const out = await r.git(['show', ...DIFF_FLAGS, `${sha}:${path}`]);
       if (out.stdout.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { binary: true };
       return { text: out.stdout.toString('utf8') };
@@ -330,11 +362,11 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
 
       if (path !== undefined) {
         const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, path]);
-        const buf = await diffBuffer(key, async () => {
+        const d = await diffText(key, async () => {
           const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', ...DIFF_FLAGS, sha, '--', path]);
           return out.stdout;
         });
-        return diffResult(buf, allowLarge, chunk);
+        return diffResult(d, allowLarge, chunk);
       }
 
       if (remerge) {
