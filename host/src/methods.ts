@@ -75,6 +75,14 @@ function optIndex(p: Params, key: string): number {
 
 const isGitFailed = (e: unknown): boolean => e instanceof HostError && e.code === 'GIT_FAILED';
 
+function tryRealpath(p: string): string | null {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Refs
 
@@ -191,7 +199,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     const { path } = await resolveRepo(cfg, repoId);
     const git = (args: string[], opts: { timeoutMs?: number } = {}) => runGit({ gitPath: cfg.gitPath, cwd: path, args, ...opts });
     const ref = (r: string) => validateRef(cfg.gitPath, path, r);
-    return { cfg, git, ref };
+    return { cfg, path, git, ref };
   }
   type Repo = Awaited<ReturnType<typeof openRepo>>;
 
@@ -298,7 +306,11 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
         }
       };
       const [current, originHead] = await Promise.all([symbolic('HEAD'), symbolic('refs/remotes/origin/HEAD')]);
-      return { branches: parseRefs(refs.stdout.toString('utf8')), current, originHead };
+      // %(worktreepath) also names the main working copy; only linked worktrees get the "worktree" tag.
+      const isMain = (wt: string) => wt === r.path || tryRealpath(wt) === r.path;
+      const branches = parseRefs(refs.stdout.toString('utf8'))
+        .map((b) => (b.worktreePath !== null && isMain(b.worktreePath) ? { ...b, worktreePath: null } : b));
+      return { branches, current, originHead };
     },
 
     async compareSummary(params): Promise<CompareSummary> {

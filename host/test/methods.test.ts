@@ -416,6 +416,21 @@ describe('listBranches', () => {
     expect(r.branches.some((b) => b.name === 'origin/develop' && b.kind === 'remote')).toBe(true);
     expect(r.branches.some((b) => b.name === 'origin/HEAD')).toBe(false);
   });
+  it('tags only linked worktrees, not the main working copy', async () => {
+    const wt = join(work, 'wt-linked');
+    repo.git('worktree', 'add', '-q', '-b', 'wt-linked', wt, 'develop');
+    try {
+      const r = (await h.listBranches({ repo: repoId })) as BranchList;
+      const byName = (n: string) => r.branches.find((b) => b.name === n)!;
+      expect(byName('feature/TXT-1').worktreePath).toBeNull(); // checked out in the main working copy
+      expect(byName('wt-linked').worktreePath).not.toBeNull();
+      expect(realpathSync(byName('wt-linked').worktreePath!)).toBe(realpathSync(wt));
+      expect(byName('develop').worktreePath).toBeNull();
+    } finally {
+      repo.git('worktree', 'remove', '--force', wt);
+      repo.git('branch', '-q', '-D', 'wt-linked');
+    }
+  });
   it('reports current: null on a detached HEAD', async () => {
     repo.git('checkout', '-q', '--detach', 'HEAD');
     try {
