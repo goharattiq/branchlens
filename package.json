@@ -7,7 +7,8 @@
     "build:host": "tsc -p host",
     "typecheck": "tsc -p host --noEmit && tsc -p extension --noEmit",
     "build:ext": "vite build --config extension/vite.config.mts",
-    "build": "npm run build:host && npm run build:ext"
+    "build": "npm run build:host && npm run build:ext",
+    "test:install": "bash install/test-install.sh"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
