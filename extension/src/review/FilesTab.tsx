@@ -83,6 +83,19 @@ export function FilesTab(props: FilesTabProps) {
 
   const sigOf = (f: FileChange) => `${viewedOf(f)}|${skipRule(f) !== null}`;
 
+  // Drop manual choices as soon as the file's derived state moves on, so A -> B -> A never revives one.
+  useEffect(() => {
+    setOverride((cur) => {
+      const byPath = new Map(files.map((f) => [f.path, f]));
+      const kept = Object.entries(cur).filter(([path, o]) => {
+        const f = byPath.get(path);
+        return f !== undefined && o.sig === sigOf(f);
+      });
+      return kept.length === Object.keys(cur).length ? cur : Object.fromEntries(kept);
+    });
+    // sigOf is derived from exactly these inputs.
+  }, [files, viewedOf, skipRule]);
+
   const isExpanded = (f: FileChange) => {
     const o = override[f.path];
     if (o && o.sig === sigOf(f)) return o.expanded;
@@ -95,6 +108,7 @@ export function FilesTab(props: FilesTabProps) {
     const had = Object.prototype.hasOwnProperty.call(viewed, key);
     const prev = viewed[key];
     setSaveErrors(({ [f.path]: _cleared, ...rest }) => rest);
+    setOverride(({ [f.path]: _dropped, ...rest }) => rest);
     // Optimistic: the card collapses/expands through the default for its new viewed state.
     setViewed((v) => (nowViewed ? markViewed(v, key, f.newBlob) : unmarkViewed(v, key)));
     // Read-modify-write so a stale in-memory copy never clobbers marks written by other tabs.

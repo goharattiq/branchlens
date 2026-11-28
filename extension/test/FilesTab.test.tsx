@@ -335,6 +335,48 @@ describe('FilesTab: expansion follows derived state', () => {
     expect(body('src/api/auth.py')).toBeTruthy();
   });
 
+  it('does not revive a manual expand when the file is ticked again (A -> B -> A)', async () => {
+    const user = userEvent.setup();
+    installChrome({ viewed: { [KEY]: 'a'.repeat(40) } });
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    const toggle = () => within(card('src/api/users.py')).getByRole('button', { name: /users\.py/ });
+    expect(body('src/api/users.py')).toBeNull();
+    await user.click(toggle());
+    expect(body('src/api/users.py')).toBeTruthy();
+    await user.click(checkbox('src/api/users.py')); // untick
+    expect(body('src/api/users.py')).toBeTruthy();
+    await user.click(checkbox('src/api/users.py')); // tick again
+    expect(body('src/api/users.py')).toBeNull();
+  });
+
+  it('does not revive a manual collapse when ticked and unticked (A -> B -> A)', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.click(within(card('src/api/users.py')).getByRole('button', { name: /users\.py/ }));
+    expect(body('src/api/users.py')).toBeNull();
+    await user.click(checkbox('src/api/users.py')); // tick
+    expect(body('src/api/users.py')).toBeNull();
+    await user.click(checkbox('src/api/users.py')); // untick
+    expect(body('src/api/users.py')).toBeTruthy();
+  });
+
+  it('does not revive a manual expand when the blob changes and changes back', async () => {
+    const user = userEvent.setup();
+    installChrome({ viewed: { [KEY]: 'a'.repeat(40) } });
+    const view = renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.click(within(card('src/api/users.py')).getByRole('button', { name: /users\.py/ }));
+    expect(body('src/api/users.py')).toBeTruthy();
+    const changed = [file('src/api/users.py', { newBlob: 'd'.repeat(40) }), files[1], files[2]];
+    view.rerender(<FilesTab files={changed} from="m" to="c2" repoId={REPO} base="main" compare="feat" />);
+    await screen.findByText('changed since viewed');
+    view.rerender(<FilesTab files={files} from="m" to="c" repoId={REPO} base="main" compare="feat" />);
+    await waitFor(() => expect(checkbox('src/api/users.py').checked).toBe(true));
+    expect(body('src/api/users.py')).toBeNull();
+  });
+
   it('collapses an unticked file when a skip rule starts matching it', async () => {
     const user = userEvent.setup();
     renderTab();
