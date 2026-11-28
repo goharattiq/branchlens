@@ -13,7 +13,7 @@ describe('Header settings button', () => {
       <Header
         repos={[]} branches={null} recent={[]} summary={null} tab="files" progress={null}
         fetching={false} fetchError={null} onRepo={() => {}} onBase={() => {}} onCompare={() => {}}
-        onTab={() => {}} onFetch={() => {}}
+        onTab={() => {}} onFetch={() => {}} onRefresh={() => {}}
       />,
     );
     await userEvent.setup().click(screen.getByRole('button', { name: 'Settings' }));

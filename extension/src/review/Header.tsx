@@ -24,6 +24,8 @@ export interface HeaderProps {
   onCompare(name: string): void;
   onTab(tab: UrlState['tab']): void;
   onFetch(): void;
+  /** Re-read branches and commits from the local repo (no fetch). */
+  onRefresh(): void;
 }
 
 export function formatSummary(s: CompareSummary): string {
@@ -82,6 +84,10 @@ export function Header(p: HeaderProps) {
         <button type="button" className="button" disabled={!p.repoId || p.fetching} onClick={p.onFetch}>
           <span aria-hidden="true">⟳ </span>{p.fetching ? 'Fetching…' : 'Fetch'}
         </button>
+        <button
+          type="button" className="button" disabled={!p.repoId} onClick={p.onRefresh}
+          title="Re-read branches and commits from the local repo"
+        >Refresh</button>
         {p.summary && <span className="header-summary">{formatSummary(p.summary)}</span>}
       </div>
       {p.fetchError && (

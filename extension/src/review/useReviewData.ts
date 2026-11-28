@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
 import { hostClient, RpcError } from '../lib/hostClient';
 import { storage } from '../lib/storage';
 import { pruneViewed } from '../lib/viewed';
 import type { UrlState } from '../lib/urlState';
+
+/** Coming back to the tab re-reads local refs (new commits), but no more often than this. */
+const VISIBLE_REFRESH_MS = 2000;
 
 /** A value tagged with the request key it belongs to, so a stale answer is never shown for a newer key. */
 interface Keyed<T> { key: string; value: T }
@@ -27,9 +30,9 @@ export interface ReviewData {
   discovering: boolean;
   fetching: boolean;
   fetchError: RpcError | null;
-  /** Reload branches and the comparison. */
+  /** Reload branches and the comparison (also done when the page becomes visible again). */
   refresh(): void;
-  /** `git fetch --prune`, then reload. A failure lands in `fetchError` and does not disturb the review. */
+  /** `git fetch --prune`, then reload (also after a failure). A failure lands in `fetchError` and does not disturb the review. */
   fetchRemote(): Promise<void>;
   /** Rediscover repos under the project folders, then reload. */
   rescan(): Promise<void>;
@@ -50,6 +53,21 @@ export function useReviewData(state: UrlState): ReviewData {
   const [fetchErr, setFetchErr] = useState<Keyed<RpcError> | null>(null);
 
   const refresh = useCallback(() => setReload((n) => n + 1), []);
+
+  // New local commits show up when the user comes back from their terminal or editor. The old data stays on
+  // screen while the reload runs (results are keyed by repo/base/compare, which do not change).
+  const lastVisibleRefresh = useRef(0);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastVisibleRefresh.current < VISIBLE_REFRESH_MS) return;
+      lastVisibleRefresh.current = now;
+      refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [refresh]);
 
   const discover = useCallback(async () => {
     setDiscovering(true);
@@ -126,11 +144,11 @@ export function useReviewData(state: UrlState): ReviewData {
     setFetchErr(null);
     try {
       await hostClient.call('fetch', { repo });
-      refresh();
     } catch (e) {
       setFetchErr({ key: repo, value: toRpcError(e) });
     } finally {
       setFetching(false);
+      refresh(); // even a failed fetch: local branches may have moved
     }
   }, [repo, refresh]);
 

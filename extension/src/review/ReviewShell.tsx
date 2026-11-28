@@ -91,7 +91,7 @@ export function ReviewShell() {
         branches={data.branches} recent={recent} summary={data.summary} tab={state.tab}
         progress={progress} fetching={data.fetching} fetchError={data.fetchError}
         onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}
-        onTab={sel.setTab} onFetch={() => void data.fetchRemote()}
+        onTab={sel.setTab} onFetch={() => void data.fetchRemote()} onRefresh={data.refresh}
       />
       <main className="main">{body}</main>
     </div>

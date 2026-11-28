@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { BranchList, CompareSummary, Repo } from '../../shared/types';
 import { viewedKey } from '../src/lib/viewed';
@@ -470,6 +470,76 @@ describe('App: fetch', () => {
     expect(within(alert).getByText(/fatal: could not read Username/)).toBeTruthy();
     expect(within(alert).getByText(/Try running git fetch in a terminal\./)).toBeTruthy();
     expect(screen.getByText(SUMMARY)).toBeTruthy();
+    // Local refs are still re-read after a failed fetch.
+    await waitFor(() => expect(calls('compareSummary')).toHaveLength(2));
+    expect(calls('listBranches')).toHaveLength(2);
+    expect(screen.getByRole('alert')).toBe(alert);
+  });
+});
+
+describe('App: refresh', () => {
+  let visibility: DocumentVisibilityState = 'visible';
+  beforeEach(() => {
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    delete (document as any).visibilityState;
+    vi.restoreAllMocks();
+  });
+  const becomeVisible = (state: DocumentVisibilityState = 'visible') => {
+    visibility = state;
+    fireEvent(document, new Event('visibilitychange'));
+  };
+
+  it('reloads branches and the comparison when the page becomes visible again, at most once per 2 s', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    render(<App />);
+    await screen.findByText(SUMMARY);
     expect(calls('compareSummary')).toHaveLength(1);
+    expect(calls('listBranches')).toHaveLength(1);
+
+    becomeVisible('hidden');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls('compareSummary')).toHaveLength(1);
+
+    becomeVisible();
+    await waitFor(() => expect(calls('compareSummary')).toHaveLength(2));
+    expect(calls('listBranches')).toHaveLength(2);
+
+    now += 1500;
+    becomeVisible();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls('compareSummary')).toHaveLength(2);
+
+    now += 1000;
+    becomeVisible();
+    await waitFor(() => expect(calls('compareSummary')).toHaveLength(3));
+    expect(calls('fetch')).toHaveLength(0);
+    expect(screen.getByText(SUMMARY)).toBeTruthy();
+  });
+
+  it('has a Refresh button that reloads without fetching and keeps the selection and the review on screen', async () => {
+    handlers.commitRangeSummary = () => ({ files: [fileChange('a', 1, 1)], from: 'f'.repeat(40), to: '2' });
+    history.replaceState(null, '', `/?repo=${encodeURIComponent(repoA.id)}&base=origin/develop&compare=feature/TXT-1&tab=files&commits=2`);
+    let answer!: (s: CompareSummary) => void;
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText(SUMMARY);
+    await screen.findByText(/Showing changes from 1 commit/);
+    handlers.compareSummary = () => new Promise<CompareSummary>((r) => { answer = r; });
+    const search = location.search;
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(calls('compareSummary')).toHaveLength(2));
+    // While the reload is in flight the old review stays up (no "Loading…" flash).
+    expect(screen.getByText(SUMMARY)).toBeTruthy();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    answer({ ...summary3, commits: [commit('0'), ...summary3.commits] });
+    expect(await screen.findByText('4 commits · 5 files changed · +40 −12')).toBeTruthy();
+    expect(screen.getByText(/Showing changes from 1 commit/)).toBeTruthy();
+    expect(calls('listBranches')).toHaveLength(2);
+    expect(calls('fetch')).toHaveLength(0);
+    expect(location.search).toBe(search);
   });
 });

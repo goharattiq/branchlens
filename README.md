@@ -40,6 +40,8 @@ the host with a minimal `PATH`) runs the same tools you use in a terminal.
   `origin/master`, `develop`, `main`, `master`. Your last choice is restored per repo.
 - **Fetch** runs `git fetch --prune` for the current repo, then refreshes. It never runs automatically. If it
   fails, git's error text is shown and the review keeps working with the refs you have.
+- **Refresh** re-reads branches and commits from your local repo (no fetch). This also happens on its own
+  when you come back to the Review tab, so new local commits show up without reloading the page.
 - **Commits** tab: click a commit to see only its changes; shift-click selects a contiguous range. Merge
   commits show only what you changed while merging (`git show --remerge-diff`); ranges stop at merges so
   that `develop`'s changes are never shown as yours.
