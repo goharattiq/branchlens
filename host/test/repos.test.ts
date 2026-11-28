@@ -65,6 +65,18 @@ describe('discoverRepos', () => {
     expect(b.worktrees).toEqual([]);
   });
 
+  it('does not walk into a linked worktree that sits beside its repo (a .git file marks a leaf)', async () => {
+    const root2 = join(top, 'root2');
+    initRepo(join(root2, 'app'));
+    const sibling = join(root2, 'app-wt');
+    git(join(root2, 'app'), 'worktree', 'add', '-q', '-b', 'wt-sibling', sibling);
+    // Anything below the worktree (here a nested checkout, as a repo's own folder would hold) is not scanned.
+    initRepo(join(sibling, 'vendor', 'lib'));
+    const repos = await discoverRepos({ roots: [root2], gitPath: 'git' });
+    expect(repos.map((r) => r.displayName)).toEqual(['app']);
+    expect(repos[0].worktrees).toEqual([realpathSync(sibling)]);
+  });
+
   it('skips roots that do not exist', async () => {
     const repos = await discoverRepos({ roots: [join(top, 'gone'), root], gitPath: 'git' });
     expect(repos.map((r) => r.displayName)).toEqual(['a', 'group/b']);

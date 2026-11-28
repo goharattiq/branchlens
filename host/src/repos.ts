@@ -28,11 +28,15 @@ function readDirents(dir: string): Dirent[] {
   }
 }
 
-/** Collects working dirs whose `.git` is a directory (files mark worktrees/submodules). Never descends into a repo. */
+/**
+ * Collects working dirs whose `.git` is a directory. A `.git` file marks a linked worktree or submodule
+ * checkout: not a repo of its own, and (like a repo) never descended into.
+ */
 function walk(dir: string, root: string, depth: number, out: Found[]): void {
   const entries = readDirents(dir);
-  if (entries.some((e) => e.name === '.git' && e.isDirectory())) {
-    out.push({ dir, root });
+  const dotGit = entries.find((e) => e.name === '.git');
+  if (dotGit) {
+    if (dotGit.isDirectory()) out.push({ dir, root });
     return;
   }
   if (depth >= MAX_DEPTH) return;
