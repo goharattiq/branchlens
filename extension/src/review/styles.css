@@ -276,8 +276,8 @@ code {
   font: 12px/18px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 .diff-table td { padding: 0; vertical-align: top; }
+.diff-col-num { width: 52px; }
 .diff-num {
-  width: 52px;
   padding: 0 8px !important;
   text-align: right;
   color: var(--fg-muted);
@@ -292,7 +292,6 @@ code {
 .diff-code.empty { background: var(--diff-empty-bg); }
 .diff-row.add .diff-num { background: var(--diff-add-num); }
 .diff-row.del .diff-num { background: var(--diff-del-num); }
-.diff-split .diff-code { width: calc(50% - 52px); }
 .diff-split .diff-code[data-side="right"] { border-left: 1px solid var(--border); }
 .diff-hunk td { padding: 2px 8px; background: var(--diff-hunk-bg); color: var(--diff-hunk-fg); white-space: pre-wrap; }
 .diff-expand td { padding: 2px 8px; background: var(--diff-hunk-bg); color: var(--fg-muted); }

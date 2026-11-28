@@ -4,6 +4,8 @@ import { highlightLine } from '../lib/highlight';
 import type { ExpandDir, Item } from './diffItems';
 import { ExpandControl } from './ExpandControl';
 
+const UNIFIED_COLS = ['diff-col-num', 'diff-col-num', 'diff-col-code'];
+const SPLIT_COLS = ['diff-col-num', 'diff-col-code', 'diff-col-num', 'diff-col-code'];
 const MARK = { ctx: ' ', add: '+', del: '-' } as const;
 
 /** One line of code; highlighted HTML comes only from highlight.js, which escapes its input. */
@@ -34,6 +36,10 @@ export function DiffRows({ items, mode, lang, onExpand }: DiffRowsProps) {
   const span = mode === 'split' ? 4 : 3;
   return (
     <table className={`diff-table ${mode === 'split' ? 'diff-split' : 'diff-unified'}`}>
+      {/* table-layout: fixed sizes columns from <col> or the first row only, and the first row is a colSpan header. */}
+      <colgroup>
+        {(mode === 'split' ? SPLIT_COLS : UNIFIED_COLS).map((c, i) => <col key={i} className={c} />)}
+      </colgroup>
       <tbody>
         {items.map((it) => {
           switch (it.kind) {

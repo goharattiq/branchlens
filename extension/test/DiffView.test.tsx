@@ -79,6 +79,17 @@ describe('DiffView: rendering', () => {
     expect(calls('fileDiff')).toHaveLength(1);
   });
 
+  it('declares column widths through a colgroup (fixed layout ignores later rows)', async () => {
+    setup({ fileDiff: () => ({ kind: 'diff', text: SMALL_GAP, nextChunk: null }) });
+    const { container, again } = renderView();
+    await screen.findByText('@@ -1,4 +1,5 @@');
+    const cols = () => [...container.querySelectorAll('table.diff-table > colgroup > col')].map((c) => c.className);
+    expect(cols()).toEqual(['diff-col-num', 'diff-col-num', 'diff-col-code']);
+    again({ mode: 'split' });
+    expect(cols()).toEqual(['diff-col-num', 'diff-col-code', 'diff-col-num', 'diff-col-code']);
+    expect(container.querySelector('table.diff-table > colgroup')).toBe(container.querySelector('table.diff-table')!.firstElementChild);
+  });
+
   it('shows add/del rows with both gutter numbers in unified', async () => {
     setup({ fileDiff: () => ({ kind: 'diff', text: SMALL_GAP, nextChunk: null }) });
     const { container } = renderView();
