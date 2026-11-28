@@ -20,16 +20,17 @@ describe('urlState', () => {
   });
 
   it('decodes an empty query to the default tab', () => {
-    expect(decodeUrlState('')).toEqual({ tab: 'commits' });
-    expect(decodeUrlState('?')).toEqual({ tab: 'commits' });
+    expect(decodeUrlState('')).toEqual({ tab: 'files' });
+    expect(decodeUrlState('?')).toEqual({ tab: 'files' });
+    expect(decodeUrlState('?tab=commits')).toEqual({ tab: 'commits' });
   });
 
   it('accepts a leading ? and ignores an unknown tab and empty values', () => {
-    expect(decodeUrlState('?tab=bogus&repo=&base=main')).toEqual({ tab: 'commits', base: 'main' });
+    expect(decodeUrlState('?tab=bogus&repo=&base=main')).toEqual({ tab: 'files', base: 'main' });
   });
 
   it('drops empty commit entries', () => {
-    expect(decodeUrlState('commits=,a,,b,')).toEqual({ tab: 'commits', commits: ['a', 'b'] });
-    expect(decodeUrlState('commits=')).toEqual({ tab: 'commits' });
+    expect(decodeUrlState('commits=,a,,b,')).toEqual({ tab: 'files', commits: ['a', 'b'] });
+    expect(decodeUrlState('commits=')).toEqual({ tab: 'files' });
   });
 });

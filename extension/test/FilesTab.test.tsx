@@ -1,0 +1,251 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, waitFor, within, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { FileChange } from '../../shared/types';
+import { FilesTab } from '../src/review/FilesTab';
+import { viewedKey } from '../src/lib/viewed';
+
+const file = (path: string, over: Partial<FileChange> = {}): FileChange => ({
+  path, oldPath: null, status: 'M', additions: 3, deletions: 1,
+  oldBlob: '1'.repeat(40), newBlob: path === 'src/api/users.py' ? 'a'.repeat(40) : 'b'.repeat(40), ...over,
+});
+
+const REPO = '/p/alpha/.git';
+const files = [file('src/api/users.py'), file('src/api/auth.py'), file('package-lock.json')];
+
+let data: Record<string, unknown>;
+let listeners: Array<(c: Record<string, { newValue?: unknown }>, area: string) => void>;
+
+function installChrome(initial: Record<string, unknown> = {}) {
+  data = { ...initial };
+  listeners = [];
+  (globalThis as any).chrome = {
+    storage: {
+      local: {
+        get: async (key: string) => (key in data ? { [key]: structuredClone(data[key]) } : {}),
+        set: async (items: Record<string, unknown>) => { Object.assign(data, structuredClone(items)); },
+      },
+      onChanged: {
+        addListener: (l: any) => { listeners.push(l); },
+        removeListener: (l: any) => { listeners = listeners.filter((x) => x !== l); },
+      },
+    },
+  };
+}
+
+/** Simulates another tab changing storage. */
+function externalChange(key: string, value: unknown) {
+  data[key] = value;
+  act(() => { listeners.forEach((l) => l({ [key]: { newValue: value } }, 'local')); });
+}
+
+function renderTab(props: Partial<React.ComponentProps<typeof FilesTab>> = {}) {
+  return render(
+    <FilesTab files={files} from="m" to="c" repoId={REPO} base="main" compare="feat" {...props} />,
+  );
+}
+
+const card = (path: string) => screen.getByTestId(`card-${path}`);
+const body = (path: string) => screen.queryByTestId(`diff-body-${path}`);
+const checkbox = (path: string) => within(card(path)).getByRole('checkbox', { name: 'Viewed' }) as HTMLInputElement;
+
+beforeEach(() => installChrome());
+afterEach(cleanup);
+
+describe('FilesTab: filter', () => {
+  it('filters the tree and the card list together, case-insensitively', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.type(screen.getByRole('textbox', { name: 'Filter files' }), 'USER');
+    const tree = screen.getByRole('navigation', { name: 'File tree' });
+    expect(within(tree).getByText('users.py')).toBeTruthy();
+    expect(within(tree).queryByText('auth.py')).toBeNull();
+    expect(screen.getByTestId('card-src/api/users.py')).toBeTruthy();
+    expect(screen.queryByTestId('card-src/api/auth.py')).toBeNull();
+    expect(screen.queryByTestId('card-package-lock.json')).toBeNull();
+  });
+
+  it('says so when nothing matches', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.type(screen.getByRole('textbox', { name: 'Filter files' }), 'zzz');
+    expect(screen.getByText('No files match "zzz".')).toBeTruthy();
+  });
+});
+
+describe('FilesTab: skipped files', () => {
+  it('collapses a skipped card, greys it, names the rule, and expands on click', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-package-lock.json');
+    const c = card('package-lock.json');
+    expect(c.getAttribute('data-skipped')).toBe('true');
+    expect(within(c).getByText('Skipped by rule package-lock.json')).toBeTruthy();
+    expect(body('package-lock.json')).toBeNull();
+    expect(card('src/api/users.py').getAttribute('data-skipped')).toBe('false');
+    await user.click(within(c).getByRole('button', { name: /package-lock\.json/ }));
+    expect(body('package-lock.json')).toBeTruthy();
+    await user.click(within(c).getByRole('button', { name: /package-lock\.json/ }));
+    expect(body('package-lock.json')).toBeNull();
+  });
+
+  it('shows the skipped icon in the tree', async () => {
+    renderTab();
+    const tree = await screen.findByRole('navigation', { name: 'File tree' });
+    const row = within(tree).getByText('package-lock.json').closest('[data-path]') as HTMLElement;
+    expect(within(row).getByLabelText('skipped')).toBeTruthy();
+  });
+
+  it('prefers a repo rule and reports its pattern', async () => {
+    installChrome({ rulesRepo: { [REPO]: ['src/api/'] } });
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    expect(within(card('src/api/users.py')).getByText('Skipped by rule src/api/')).toBeTruthy();
+  });
+
+  it('applies rule changes from storage live', async () => {
+    renderTab();
+    await screen.findByTestId('card-package-lock.json');
+    expect(card('package-lock.json').getAttribute('data-skipped')).toBe('true');
+    externalChange('rulesGlobal', []);
+    await waitFor(() => expect(card('package-lock.json').getAttribute('data-skipped')).toBe('false'));
+    expect(body('package-lock.json')).toBeTruthy();
+    externalChange('rulesRepo', { [REPO]: ['auth.py'] });
+    await waitFor(() => expect(card('src/api/auth.py').getAttribute('data-skipped')).toBe('true'));
+    expect(within(card('src/api/auth.py')).getByText('Skipped by rule auth.py')).toBeTruthy();
+  });
+
+  it('keeps a skipped file out of the viewed state icon (skipped wins over viewed)', async () => {
+    installChrome({ viewed: { [viewedKey(REPO, 'main', 'feat', 'package-lock.json')]: 'b'.repeat(40) } });
+    renderTab();
+    const tree = await screen.findByRole('navigation', { name: 'File tree' });
+    const row = within(tree).getByText('package-lock.json').closest('[data-path]') as HTMLElement;
+    expect(within(row).getByLabelText('skipped')).toBeTruthy();
+    expect(within(row).queryByLabelText('viewed')).toBeNull();
+  });
+});
+
+describe('FilesTab: viewed', () => {
+  it('ticking Viewed collapses the card, stores the blob, updates the tree and progress', async () => {
+    const onProgress = vi.fn();
+    const user = userEvent.setup();
+    renderTab({ onProgress });
+    await screen.findByTestId('card-src/api/users.py');
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ viewed: 0, total: 2 }));
+    expect(body('src/api/users.py')).toBeTruthy();
+
+    await user.click(checkbox('src/api/users.py'));
+
+    expect(body('src/api/users.py')).toBeNull();
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ viewed: 1, total: 2 }));
+    expect(data.viewed).toEqual({ [viewedKey(REPO, 'main', 'feat', 'src/api/users.py')]: 'a'.repeat(40) });
+    expect(checkbox('src/api/users.py').checked).toBe(true);
+    const tree = screen.getByRole('navigation', { name: 'File tree' });
+    const row = within(tree).getByText('users.py').closest('[data-path]') as HTMLElement;
+    expect(within(row).getByLabelText('viewed').textContent).toBe('✓');
+  });
+
+  it('unticking expands the card again and removes the stored mark', async () => {
+    const user = userEvent.setup();
+    installChrome({ viewed: { [viewedKey(REPO, 'main', 'feat', 'src/api/users.py')]: 'a'.repeat(40) } });
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    expect(body('src/api/users.py')).toBeNull(); // viewed on load: collapsed
+    expect(checkbox('src/api/users.py').checked).toBe(true);
+    await user.click(checkbox('src/api/users.py'));
+    expect(body('src/api/users.py')).toBeTruthy();
+    await waitFor(() => expect(data.viewed).toEqual({}));
+  });
+
+  it('does not clobber marks written elsewhere (read-modify-write)', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    data.viewed = { other: 'x' }; // written by another tab, no change event delivered
+    await user.click(checkbox('src/api/users.py'));
+    await waitFor(() => expect(Object.keys(data.viewed as object)).toHaveLength(2));
+    expect((data.viewed as any).other).toBe('x');
+  });
+
+  it('shows "changed since viewed" with an unticked box when the blob differs', async () => {
+    installChrome({ viewed: { [viewedKey(REPO, 'main', 'feat', 'src/api/users.py')]: 'f'.repeat(40) } });
+    const onProgress = vi.fn();
+    renderTab({ onProgress });
+    await screen.findByTestId('card-src/api/users.py');
+    expect(within(card('src/api/users.py')).getByText('changed since viewed')).toBeTruthy();
+    expect(checkbox('src/api/users.py').checked).toBe(false);
+    expect(body('src/api/users.py')).toBeTruthy();
+    const tree = screen.getByRole('navigation', { name: 'File tree' });
+    const row = within(tree).getByText('users.py').closest('[data-path]') as HTMLElement;
+    expect(within(row).getByLabelText('unreviewed')).toBeTruthy();
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ viewed: 0, total: 2 }));
+  });
+
+  it('re-ticking a changed-since-viewed file stores the new blob and clears the tag', async () => {
+    const user = userEvent.setup();
+    const key = viewedKey(REPO, 'main', 'feat', 'src/api/users.py');
+    installChrome({ viewed: { [key]: 'f'.repeat(40) } });
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    await user.click(checkbox('src/api/users.py'));
+    await waitFor(() => expect((data.viewed as any)[key]).toBe('a'.repeat(40)));
+    expect(within(card('src/api/users.py')).queryByText('changed since viewed')).toBeNull();
+  });
+
+  it('applies viewed marks changed in another tab live', async () => {
+    renderTab();
+    await screen.findByTestId('card-src/api/auth.py');
+    externalChange('viewed', { [viewedKey(REPO, 'main', 'feat', 'src/api/auth.py')]: 'b'.repeat(40) });
+    await waitFor(() => expect(checkbox('src/api/auth.py').checked).toBe(true));
+  });
+
+  it('keeps a deleted file (all-zero blob) viewable and tickable', async () => {
+    const user = userEvent.setup();
+    const del = file('gone.ts', { status: 'D', newBlob: '0'.repeat(40), additions: 0, deletions: 4 });
+    renderTab({ files: [del] });
+    await screen.findByTestId('card-gone.ts');
+    await user.click(checkbox('gone.ts'));
+    await waitFor(() => expect(Object.values(data.viewed as object)).toEqual(['0'.repeat(40)]));
+    expect(checkbox('gone.ts').checked).toBe(true);
+  });
+});
+
+describe('FilesTab: cards', () => {
+  it('renders renames as old → new, with stats and binary files', async () => {
+    const renamed = file('src/new.ts', { status: 'R', oldPath: 'src/old.ts', additions: 5, deletions: 2 });
+    const bin = file('img.png', { additions: null, deletions: null });
+    renderTab({ files: [renamed, bin] });
+    await screen.findByTestId('card-src/new.ts');
+    const c = card('src/new.ts');
+    expect(within(c).getByText('src/old.ts → src/new.ts')).toBeTruthy();
+    expect(within(c).getByText('+5 −2')).toBeTruthy();
+    expect(within(card('img.png')).getByText('Binary')).toBeTruthy();
+  });
+
+  it('clicking the header toggles the body', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/auth.py');
+    const toggle = within(card('src/api/auth.py')).getByRole('button', { name: /src\/api\/auth\.py/ });
+    expect(body('src/api/auth.py')).toBeTruthy();
+    await user.click(toggle);
+    expect(body('src/api/auth.py')).toBeNull();
+    await user.click(toggle);
+    expect(body('src/api/auth.py')).toBeTruthy();
+  });
+
+  it('renders hostile file names as text', async () => {
+    const evil = file('<img src=x onerror=alert(1)>.ts');
+    const { container } = renderTab({ files: [evil] });
+    await screen.findByTestId('card-<img src=x onerror=alert(1)>.ts');
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('reports progress as null-free totals when everything is skipped', async () => {
+    const onProgress = vi.fn();
+    renderTab({ files: [file('package-lock.json')], onProgress });
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ viewed: 0, total: 0 }));
+  });
+});

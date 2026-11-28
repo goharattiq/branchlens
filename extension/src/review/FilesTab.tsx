@@ -1,0 +1,140 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FileChange } from '../../../shared/types';
+import { effectiveRules, matchSkip } from '../lib/rules';
+import { storage } from '../lib/storage';
+import { markViewed, progress, unmarkViewed, viewedKey, viewedStateFor, type ViewedState } from '../lib/viewed';
+import { DiffCard } from './DiffCard';
+import { buildTree, FileTree, filterFiles, type TreeFileState } from './FileTree';
+import type { Progress } from './Header';
+
+export interface FilesTabProps {
+  files: FileChange[];
+  /** Diff endpoints (merge-base and compare SHA for the branch view). */
+  from: string;
+  to: string;
+  repoId: string;
+  base: string;
+  compare: string;
+  onActiveFileChange?(path: string): void;
+  /** Called whenever the viewed / skipped state or the file list changes. */
+  onProgress?(p: Progress): void;
+}
+
+export function FilesTab(props: FilesTabProps) {
+  const { files, from, to, repoId, base, compare, onActiveFileChange, onProgress } = props;
+  const [query, setQuery] = useState('');
+  const [viewed, setViewed] = useState<Record<string, string>>({});
+  const [rulesGlobal, setRulesGlobal] = useState<string[] | null>(null);
+  const [rulesRepo, setRulesRepo] = useState<Record<string, string[]>>({});
+  const [ready, setReady] = useState(false);
+  /** Explicit expand/collapse choices; absent = the default for the file's state. */
+  const [override, setOverride] = useState<Record<string, boolean>>({});
+  const [active, setActive] = useState<string | null>(null);
+  const cards = useRef(new Map<string, HTMLElement>());
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([storage.get('viewed'), storage.get('rulesGlobal'), storage.get('rulesRepo')]).then(
+      ([v, g, r]) => {
+        if (!alive) return;
+        setViewed(v);
+        setRulesGlobal(g);
+        setRulesRepo(r);
+        setReady(true);
+      },
+    );
+    const offs = [
+      storage.onChange('viewed', setViewed),
+      storage.onChange('rulesGlobal', setRulesGlobal),
+      storage.onChange('rulesRepo', setRulesRepo),
+    ];
+    return () => { alive = false; offs.forEach((off) => off()); };
+  }, []);
+
+  const rules = useMemo(() => effectiveRules(rulesGlobal, rulesRepo[repoId]), [rulesGlobal, rulesRepo, repoId]);
+  const skipRule = useCallback((f: FileChange) => matchSkip(f, rules), [rules]);
+  const keyOf = useCallback((f: FileChange) => viewedKey(repoId, base, compare, f.path), [repoId, base, compare]);
+  const viewedOf = useCallback(
+    (f: FileChange): ViewedState => viewedStateFor(viewed, keyOf(f), f.newBlob),
+    [viewed, keyOf],
+  );
+
+  const prog = useMemo(
+    () => progress(files, (f) => skipRule(f) !== null, viewedOf),
+    [files, skipRule, viewedOf],
+  );
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
+  useEffect(() => {
+    if (ready) onProgressRef.current?.({ viewed: prog.viewed, total: prog.total });
+  }, [ready, prog.viewed, prog.total]);
+
+  const visible = useMemo(() => filterFiles(files, query), [files, query]);
+  const tree = useMemo(() => buildTree(visible), [visible]);
+
+  const treeState = (f: FileChange): TreeFileState =>
+    skipRule(f) ? 'skipped' : viewedOf(f) === 'viewed' ? 'viewed' : 'unreviewed';
+
+  const isExpanded = (f: FileChange) =>
+    override[f.path] ?? !(skipRule(f) !== null || viewedOf(f) === 'viewed');
+
+  const toggleViewed = (f: FileChange) => {
+    const key = keyOf(f);
+    const nowViewed = viewedOf(f) !== 'viewed';
+    setOverride((o) => ({ ...o, [f.path]: !nowViewed }));
+    // Read-modify-write so a stale in-memory copy never clobbers marks written by other tabs.
+    writes.current = writes.current.then(async () => {
+      const store = await storage.get('viewed');
+      const next = nowViewed ? markViewed(store, key, f.newBlob) : unmarkViewed(store, key);
+      await storage.set('viewed', next);
+      setViewed(next);
+    });
+  };
+
+  const select = (path: string) => {
+    setActive(path);
+    cards.current.get(path)?.scrollIntoView?.({ block: 'start' });
+    onActiveFileChange?.(path);
+  };
+
+  const register = (path: string) => (el: HTMLElement | null) => {
+    if (el) cards.current.set(path, el);
+    else cards.current.delete(path);
+  };
+
+  if (!ready) return <div className="files-tab files-loading" aria-busy="true" />;
+
+  return (
+    <div className="files-tab">
+      <aside className="files-sidebar">
+        <input
+          type="text" className="text-input files-filter" placeholder="Filter files"
+          aria-label="Filter files" value={query} onChange={(e) => setQuery(e.target.value)}
+        />
+        <nav className="file-tree" aria-label="File tree">
+          <FileTree nodes={tree} stateFor={treeState} activePath={active} onSelect={select} />
+        </nav>
+      </aside>
+      <div className="files-cards">
+        {visible.length === 0 && (
+          <p className="files-empty">
+            {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
+          </p>
+        )}
+        {visible.map((f) => (
+          <DiffCard
+            key={f.path}
+            file={f} from={from} to={to}
+            skippedBy={skipRule(f)?.pattern ?? null}
+            viewedState={viewedOf(f)}
+            onToggleViewed={() => toggleViewed(f)}
+            expanded={isExpanded(f)}
+            onToggleExpanded={() => setOverride((o) => ({ ...o, [f.path]: !isExpanded(f) }))}
+            registerRef={register(f.path)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -337,13 +337,30 @@ describe('App: selection, persistence and URL', () => {
     expect(new URLSearchParams(location.search).get('tab')).toBe('files');
   });
 
-  it('switches tabs and keeps the tab in the URL', async () => {
+  it('opens on the Files tab by default and switches tabs, keeping the tab in the URL', async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText(SUMMARY);
-    await user.click(screen.getByRole('button', { name: /Files changed/ }));
-    expect(new URLSearchParams(location.search).get('tab')).toBe('files');
     expect(screen.getByTestId('tab-body').getAttribute('data-tab')).toBe('files');
+    expect(new URLSearchParams(location.search).get('tab')).toBe('files');
+    await user.click(screen.getByRole('button', { name: /Commits \(3\)/ }));
+    expect(new URLSearchParams(location.search).get('tab')).toBe('commits');
+    expect(screen.getByTestId('tab-body').getAttribute('data-tab')).toBe('commits');
+    await user.click(screen.getByRole('button', { name: /Files changed/ }));
+    expect(screen.getByTestId('tab-body').getAttribute('data-tab')).toBe('files');
+  });
+
+  it('renders the files from the summary and shows viewed progress in the header', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText(SUMMARY);
+    expect(await screen.findByTestId('card-a')).toBeTruthy();
+    expect(await screen.findByText('0/5 viewed')).toBeTruthy();
+    await user.click(within(screen.getByTestId('card-a')).getByRole('checkbox', { name: 'Viewed' }));
+    expect(await screen.findByText('1/5 viewed')).toBeTruthy();
+    expect((data.viewed as Record<string, string>)[viewedKey(repoA.id, 'origin/develop', 'feature/TXT-1', 'a')]).toBe('2'.repeat(40));
+    await user.click(screen.getByRole('button', { name: /Commits \(3\)/ }));
+    expect(screen.queryByText(/\/5 viewed/)).toBeNull();
   });
 
   it('prunes viewed marks for branches that no longer exist', async () => {

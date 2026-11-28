@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { RpcError } from '../lib/hostClient';
+import { FilesTab } from './FilesTab';
 import { Header, type Progress } from './Header';
 import { useReviewData } from './useReviewData';
 import { useResolveSelection, useSelection } from './useSelection';
@@ -27,8 +28,9 @@ export function ReviewShell() {
   const { state } = sel;
   const data = useReviewData(state);
   useResolveSelection(sel, data.repos, data.branches);
-  // Set by the Files tab (Task 10) once it knows how many files are reviewable and viewed.
-  const [progress] = useState<Progress | null>(null);
+  // Reported by the Files tab; tagged with the comparison it belongs to so a stale value never shows.
+  const [reported, setReported] = useState<{ key: string; progress: Progress } | null>(null);
+  const filesKey = `${state.repo}\0${state.base}\0${state.compare}`;
 
   // Most recently used repos first; ties keep discovery order (Array.sort is stable).
   const sortedRepos = useMemo(() => {
@@ -57,13 +59,23 @@ export function ReviewShell() {
   } else if (state.base === state.compare || (data.summary && data.summary.commits.length === 0)) {
     body = <div className="screen"><p>{NOTHING_TO_REVIEW}</p></div>;
   } else {
-    // Tasks 10-12 replace these placeholders with the real tabs.
+    // Task 11/12 fill in the diff bodies and the Commits tab.
+    const s = data.summary;
     body = (
       <div className="tab-body" data-testid="tab-body" data-tab={state.tab}>
-        {state.tab === 'commits' ? 'Commits' : 'Files changed'}
+        {state.tab === 'commits' && 'Commits'}
+        {state.tab === 'files' && s && state.repo && state.base && state.compare && (
+          <FilesTab
+            key={filesKey}
+            files={s.files} from={s.mergeBase} to={s.compareSha}
+            repoId={state.repo} base={state.base} compare={state.compare}
+            onProgress={(p) => setReported({ key: filesKey, progress: p })}
+          />
+        )}
       </div>
     );
   }
+  const progress = state.tab === 'files' && data.summary && reported?.key === filesKey ? reported.progress : null;
 
   return (
     <div className="page">

@@ -19,7 +19,7 @@ export function encodeUrlState(s: UrlState): string {
 
 export function decodeUrlState(query: string): UrlState {
   const q = new URLSearchParams(query);
-  const state: UrlState = { tab: q.get('tab') === 'files' ? 'files' : 'commits' };
+  const state: UrlState = { tab: q.get('tab') === 'commits' ? 'commits' : 'files' };
   const repo = q.get('repo');
   const base = q.get('base');
   const compare = q.get('compare');
