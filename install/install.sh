@@ -60,6 +60,9 @@ fi
 
 EXT_ID="$(tr -d '[:space:]' < "$ROOT/extension/extension-id.txt")"
 [ -n "$EXT_ID" ] || { echo "Error: extension/extension-id.txt is empty." >&2; exit 1; }
+# The Chrome Web Store build has its own ID (the store strips the dev "key"), so the helper accepts both.
+STORE_EXT_ID=""
+[ -f "$ROOT/extension/store-extension-id.txt" ] && STORE_EXT_ID="$(tr -d '[:space:]' < "$ROOT/extension/store-extension-id.txt")"
 
 # Always rebuild, so re-running after a pull installs the current host rather than a stale dist.
 echo "Building host..."
@@ -78,7 +81,7 @@ printf '{"type":"commonjs"}\n' > "$PREFIX/host/package.json"
 # Launcher, config and manifest are written with node so paths with spaces/quotes stay safe.
 "$NODE" -e '
 const fs = require("fs");
-const [tmpl, launcher, node, main, config, cfgPath, git, manifestPath, name, extId] = process.argv.slice(1);
+const [tmpl, launcher, node, main, config, cfgPath, git, manifestPath, name, ...extIds] = process.argv.slice(1);
 const q = (s) => "\x27" + s.replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
 
 fs.writeFileSync(
@@ -101,9 +104,9 @@ fs.writeFileSync(manifestPath, JSON.stringify({
   description: "BranchLens git helper",
   path: launcher,
   type: "stdio",
-  allowed_origins: ["chrome-extension://" + extId + "/"],
+  allowed_origins: [...new Set(extIds.filter(Boolean))].map((id) => "chrome-extension://" + id + "/"),
 }, null, 2) + "\n");
-' "$HERE/launcher.sh.tmpl" "$PREFIX/launcher.sh" "$NODE" "$PREFIX/host/host/src/main.js" "$PREFIX/config.json" "$PREFIX/config.json" "$GIT" "$MANIFEST_DIR/$HOST_NAME.json" "$HOST_NAME" "$EXT_ID"
+' "$HERE/launcher.sh.tmpl" "$PREFIX/launcher.sh" "$NODE" "$PREFIX/host/host/src/main.js" "$PREFIX/config.json" "$PREFIX/config.json" "$GIT" "$MANIFEST_DIR/$HOST_NAME.json" "$HOST_NAME" "$EXT_ID" "$STORE_EXT_ID"
 
 cat <<MSG
 Installed BranchLens native host.
@@ -113,7 +116,7 @@ Installed BranchLens native host.
   manifest:  $MANIFEST_DIR/$HOST_NAME.json
 
 Next steps:
-  1. Load \`extension/dist\` unpacked in chrome://extensions (enable Developer mode;
+  1. Install BranchLens from the Chrome Web Store, or load \`extension/dist\` unpacked in chrome://extensions (enable Developer mode;
      run \`npm run build:ext\` first if extension/dist does not exist).
   2. Click the toolbar icon and add a root folder that contains your repositories.
 MSG
