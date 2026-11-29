@@ -54,6 +54,9 @@ users get a helper that refuses to connect.
 
 Anyone who installed the helper before this change must re-run `./install/install.sh`.
 
+> **Alternative (what this repo does now):** keep the dev `key`, and put the store Item ID in
+> `extension/store-extension-id.txt`. `install.sh` then allows both IDs, so unpacked and store installs both connect.
+
 ## 3. Store listing tab (you, copy from here)
 
 **Name:** BranchLens

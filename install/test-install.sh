@@ -12,6 +12,7 @@ PREFIX="$TMP/p dir"          # a space in the path on purpose
 MANIFEST_DIR="$TMP/m"
 MANIFEST="$MANIFEST_DIR/com.branchlens.host.json"
 EXT_ID="$(tr -d '[:space:]' < "$ROOT/extension/extension-id.txt")"
+STORE_EXT_ID="$(tr -d '[:space:]' < "$ROOT/extension/store-extension-id.txt")"
 
 # Resolve node the same way the installer does.
 NODE="$(zsh -lc 'command -v node' 2>/dev/null || command -v node)"
@@ -31,15 +32,16 @@ grep -q "Building host" "$TMP/install.out" || fail "installer did not build the 
 [ -f "$MANIFEST" ] || fail "manifest not written at $MANIFEST"
 js '
 const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-const [prefix, id] = process.argv.slice(2);
+const [prefix, id, storeId] = process.argv.slice(2);
 const assert = (c, msg) => { if (!c) { console.error("FAIL: " + msg); process.exit(1); } };
 assert(m.name === "com.branchlens.host", "name: " + m.name);
 assert(m.description === "BranchLens git helper", "description: " + m.description);
 assert(m.type === "stdio", "type: " + m.type);
 assert(m.path === prefix + "/launcher.sh", "path: " + m.path);
-assert(Array.isArray(m.allowed_origins) && m.allowed_origins.length === 1, "allowed_origins length");
+assert(Array.isArray(m.allowed_origins) && m.allowed_origins.length === 2, "allowed_origins length");
 assert(m.allowed_origins[0] === "chrome-extension://" + id + "/", "allowed_origins[0]: " + m.allowed_origins[0]);
-' "$MANIFEST" "$PREFIX" "$EXT_ID"
+assert(m.allowed_origins[1] === "chrome-extension://" + storeId + "/", "allowed_origins[1]: " + m.allowed_origins[1]);
+' "$MANIFEST" "$PREFIX" "$EXT_ID" "$STORE_EXT_ID"
 
 [ -x "$PREFIX/launcher.sh" ] || fail "launcher.sh is not executable"
 [ -f "$PREFIX/host/host/src/main.js" ] || fail "host/host/src/main.js not copied"
