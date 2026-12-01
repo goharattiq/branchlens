@@ -1,0 +1,133 @@
+name: Release
+
+# Push a tag like v0.1.2 (matching the version in package.json and extension/manifest.json) to build the
+# extension zip, publish a GitHub release with it attached, and submit it to the Chrome Web Store.
+# Run it by hand from the Actions tab to redo a release for an existing tag, or to upload without submitting.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release (e.g. v0.1.2)
+        required: true
+      chrome_web_store:
+        description: What to do on the Chrome Web Store
+        type: choice
+        default: publish
+        options:
+          - publish # upload and submit for review
+          - upload # upload only; submit from the dashboard
+          - skip
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      zip: ${{ steps.version.outputs.zip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Check the tag matches the versions
+        id: version
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          manifest=$(node -p "require('./extension/manifest.json').version")
+          if [ "$TAG" != "v$manifest" ] || [ "$pkg" != "$manifest" ]; then
+            echo "::error::Tag $TAG, package.json $pkg and extension/manifest.json $manifest must all match (tag = v<version>)."
+            exit 1
+          fi
+          echo "version=$manifest" >> "$GITHUB_OUTPUT"
+          echo "zip=branchlens-$manifest.zip" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-zip
+          path: release/${{ steps.version.outputs.zip }}
+          if-no-files-found: error
+
+  github-release:
+    name: GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: extension-zip
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            gh release create "$TAG" "$ZIP" --verify-tag --title "BranchLens $VERSION" --generate-notes
+          fi
+
+  chrome-web-store:
+    name: Chrome Web Store
+    needs: build
+    if: github.event_name == 'push' || github.event.inputs.chrome_web_store != 'skip'
+    runs-on: ubuntu-latest
+    # Add required reviewers to this environment (Settings → Environments) to approve each store submission.
+    environment: chrome-web-store
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: extension-zip
+
+      - name: Upload and submit
+        env:
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_PUBLISH: ${{ github.event.inputs.chrome_web_store != 'upload' }}
+          CWS_PUBLISH_TYPE: ${{ vars.CWS_PUBLISH_TYPE || 'DEFAULT_PUBLISH' }}
+          ZIP: ${{ needs.build.outputs.zip }}
+        run: |
+          for name in CWS_CLIENT_ID CWS_CLIENT_SECRET CWS_REFRESH_TOKEN CWS_PUBLISHER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name is not set. See docs/chrome-web-store.md → Automated releases."
+              exit 1
+            fi
+          done
+          node scripts/publish-cws.mjs "$ZIP"
