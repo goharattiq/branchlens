@@ -69,31 +69,42 @@ Review your local git branch like a GitHub PR before you push. Needs the free Br
 **Description:**
 
 ```text
-BranchLens gives your local git branch a GitHub-style pull-request page, so you can review your own work before you push or open the PR.
+BranchLens gives your local git branch a GitHub-style pull-request page, so you can review your own work before you push or open the PR. Diffs are three-dot (base...compare) with rename detection, so they match what GitHub will show.
 
-• Commits tab: click a commit to see only its changes, shift-click for a range. Merge commits show only what you changed while merging.
-• Files changed tab: file tree, path filter, unified or split diffs, syntax highlighting and expandable context.
+REVIEW LIKE A REVIEWER
+• Files changed: file tree, path filter, unified or split diffs, word-level and syntax highlighting, expandable context.
 • Group the file list as a folder tree, by folder, by status or flat, sorted by path, size of change or status.
+• Commits: a dated timeline. Click a commit to see only its changes, shift-click for a range, filter by author or type. Merge commits show only what you changed while merging.
 • Viewed ticks with a progress bar. A tick clears when a later commit changes the file.
-• Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
+• Hide whitespace changes, soft-wrap long lines, hide viewed files, collapse or expand everything.
+
+CATCH IT BEFORE YOUR REVIEWER DOES
+• Pre-flight: checks every line your branch adds for console.log, debugger, .only/.skip tests, conflict markers, likely secrets and TODOs, and lists only those, worst first. Add your own patterns.
+• Private line notes: jot a note on any line, then copy them all as a Markdown checklist for your PR description.
+• Analytics tab: a summary of the branch: what kind of files changed, where the weight is, the biggest files and the commits.
+
+FITS YOUR WORKFLOW
 • Every git repo under your project folders in one picker, with linked worktrees folded in.
-• Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
+• On a github.com compare or pull request page, a "Review locally" button opens the same comparison against your checkout.
+• Open on GitHub: jump from your branch to github.com's compare page to start the pull request.
+• Open any changed file in VS Code or Cursor.
+• Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
 • Light, dark and system themes.
 
-Diffs are three-dot (base...compare) with rename detection, so they match what GitHub will show.
+Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
 
 REQUIREMENT: BranchLens uses a small open-source helper that runs your real git on your Mac (macOS, Node.js 18+, git). Install it once:
   1. Get the code: https://github.com/goharattiq/branchlens
   2. Run: npm install && ./install/install.sh
   3. Click the BranchLens toolbar icon and add the folder that holds your repositories.
 
-Privacy: no analytics, no accounts, no servers. Everything stays on your computer.
+Privacy: no tracking, no telemetry, no accounts, no servers. Your code, notes and settings stay on your computer. On github.com, BranchLens reads only the page address and branch names to show its button, and sends nothing anywhere.
 ```
 
 **Icon:** taken from the package (`icons/icon-128.png`).
 
-**Screenshots (1280×800, upload in this order):**
-`docs/screenshots/files-dark.png`, `files-light.png`, `split-dark.png`, `preflight-dark.png`, `notes-dark.png`, `settings-preflight-dark.png`, `commits-dark.png`, `options-dark.png`.
+**Screenshots (1280×800, the store takes at most 5; upload in this order):**
+`docs/screenshots/files-dark.png`, `split-dark.png`, `preflight-dark.png`, `notes-dark.png`, `commits-dark.png`.
 
 **Homepage URL:** https://github.com/goharattiq/branchlens
 **Support URL:** https://github.com/goharattiq/branchlens/issues
