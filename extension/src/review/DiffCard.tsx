@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FileChange } from '../../../shared/types';
+import type { DiffMode } from '../lib/diffMode';
 import type { ViewedState } from '../lib/viewed';
 import { CopyButton } from '../ui/CopyButton';
 import { Icon } from '../ui/Icon';
+import { tip } from '../ui/Tooltip';
 import { DiffSkeleton } from '../ui/Skeleton';
 import { DiffStat } from './Header';
 import { DiffView } from './DiffView';
+import type { NotesHandlers } from './DiffRows';
+import { countBySeverity, type Finding } from '../lib/preflight';
 
 export interface DiffCardProps {
   file: FileChange;
   from: string;
   to: string;
   repoId: string;
-  mode: 'split' | 'unified';
+  mode: DiffMode;
   /** Set when the card shows a merge commit's own changes (Task 12). */
   source?: { kind: 'merge'; commit: string };
   /** Pattern of the skip rule that matched, or null. */
@@ -28,6 +32,16 @@ export interface DiffCardProps {
   active?: boolean;
   /** Inline error from the last failed Viewed write. */
   saveError?: string | null;
+  ignoreWhitespace?: boolean;
+  /** Soft-wrap long lines (default on). */
+  wrap?: boolean;
+  /** Private line notes on this file, where notes apply. */
+  notes?: NotesHandlers;
+  /** Opens the file in the user's editor; null when turned off or unknown. */
+  editorHref?: string | null;
+  editorName?: string;
+  /** Pre-flight findings (pre-flight view only). */
+  findings?: Finding[];
 }
 
 export function fileTitle(file: FileChange): string {
@@ -57,10 +71,11 @@ export function DiffCard(p: DiffCardProps) {
     return () => io.disconnect();
   }, [nearViewport]);
   const skipped = p.skippedBy !== null;
+  const noteCount = p.notes?.list.length ?? 0;
   const binary = file.additions === null || file.deletions === null;
   return (
     <section
-      className={`diff-card${p.active ? ' is-active' : ''}`}
+      className={`diff-card${p.active ? ' is-active' : ''}${p.wrap === false ? ' is-nowrap' : ''}`}
       aria-current={p.active ? 'true' : undefined}
       ref={setRef}
       data-testid={`card-${file.path}`}
@@ -70,8 +85,10 @@ export function DiffCard(p: DiffCardProps) {
     >
       <header className="diff-card-header">
         <button
-          type="button" className="diff-card-toggle" aria-expanded={p.expanded}
-          onClick={p.onToggleExpanded}
+          type="button" aria-expanded={p.expanded} onClick={p.onToggleExpanded}
+          {...tip(p.expanded ? 'Collapse this diff (e)' : 'Expand this diff (e)', {
+            dir: 'se', className: 'diff-card-toggle',
+          })}
         >
           <Icon name={p.expanded ? 'chevronDown' : 'chevronRight'} className="diff-card-chevron" />
           <span className="diff-card-title">{fileTitle(file)}</span>
@@ -80,10 +97,34 @@ export function DiffCard(p: DiffCardProps) {
         <span className="header-spacer" />
         {skipped && <span className="card-tag">skipped</span>}
         {p.viewedState === 'changedSinceViewed' && <span className="card-tag card-tag-attention">changed since viewed</span>}
-        <span className="diff-card-stats">{binary ? 'Binary' : `+${file.additions} −${file.deletions}`}</span>
+        {p.findings && p.findings.length > 0 && (() => {
+          const c = countBySeverity(p.findings);
+          const sev = c.error ? 'error' : c.warning ? 'warning' : 'info';
+          return (
+            <span className={`card-tag card-tag-finding sev-${sev}`}>
+              <Icon name="shieldCheck" size={12} />{p.findings.length} {p.findings.length === 1 ? 'finding' : 'findings'}
+            </span>
+          );
+        })()}
+        {noteCount > 0 && (
+          <span className="card-tag card-tag-note" aria-label={`${noteCount} ${noteCount === 1 ? 'note' : 'notes'}`}>
+            <Icon name="comment" size={12} />{noteCount}
+          </span>
+        )}
+        <span className="diff-card-stats">
+          {binary ? 'Binary' : <><span className="count-add">+{file.additions}</span> <span className="count-del">−{file.deletions}</span></>}
+        </span>
         {!binary && <DiffStat additions={file.additions ?? 0} deletions={file.deletions ?? 0} />}
+        {p.editorHref && (
+          <a
+            href={p.editorHref} aria-label={`Open ${file.path} in ${p.editorName ?? 'editor'}`}
+            {...tip(`Open in ${p.editorName ?? 'editor'}`, { dir: 'sw', className: 'icon-only' })}
+          ><Icon name="linkExternal" /></a>
+        )}
         {!p.hideViewed && (
-          <label className="diff-card-viewed" title="Mark as viewed (v)">
+          <label {...tip('Mark as viewed (v)', {
+            dir: 'sw', className: `diff-card-viewed${p.viewedState === 'viewed' ? ' is-viewed' : ''}`,
+          })}>
             <input type="checkbox" checked={p.viewedState === 'viewed'} onChange={p.onToggleViewed} />
             Viewed
           </label>
@@ -94,7 +135,12 @@ export function DiffCard(p: DiffCardProps) {
       {p.expanded && (
         <div className="diff-body" data-testid={`diff-body-${file.path}`}>
           {nearViewport
-            ? <DiffView repoId={p.repoId} file={file} from={p.from} to={p.to} mode={p.mode} source={p.source} />
+            ? (
+              <DiffView
+                repoId={p.repoId} file={file} from={p.from} to={p.to} mode={p.mode} source={p.source}
+                ignoreWhitespace={p.ignoreWhitespace} notes={p.notes} findings={p.findings}
+              />
+            )
             : <DiffSkeleton label="Loading diff…" />}
         </div>
       )}

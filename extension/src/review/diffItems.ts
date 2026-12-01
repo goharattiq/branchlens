@@ -1,4 +1,6 @@
+import { diffLayout, type DiffMode } from '../lib/diffMode';
 import { gapBetween, toSplitRows, type DiffLine, type Hunk } from '../lib/diffParse';
+import type { Finding } from '../lib/preflight';
 
 /** How many hidden lines one click reveals. */
 export const EXPAND_STEP = 20;
@@ -18,7 +20,9 @@ export type Item =
   | { kind: 'line'; key: string; line: DiffLine }
   | { kind: 'pair'; key: string; left: DiffLine | null; right: DiffLine | null }
   | { kind: 'expand'; key: string; gap: number; hidden: number | null; dirs: ExpandDir[] }
-  | { kind: 'note'; key: string; text: string; retry: boolean };
+  | { kind: 'note'; key: string; text: string; retry: boolean }
+  /** Pre-flight: what was found in the block of lines that follows. */
+  | { kind: 'finding'; key: string; findings: Finding[] };
 
 const trailingContext = (h: Hunk) => {
   let n = 0;
@@ -46,16 +50,18 @@ export function applyExpand(
   return { ...cur, [gapIdx]: fromTop ? { ...e, top: e.top + n } : { ...e, bottom: e.bottom + n } };
 }
 
+/** The rows to render for one file in the unified or split layout. */
 export function buildItems(
-  hunks: Hunk[], expansions: Expansions, content: string[] | null, mode: 'split' | 'unified', controls: Controls,
+  hunks: Hunk[], expansions: Expansions, content: string[] | null, mode: DiffMode, controls: Controls,
 ): Item[] {
   const items: Item[] = [];
+  const layout = diffLayout(mode);
   const total = content ? content.length : Infinity;
   const ctx = (gap: { fromNew: number; fromOld: number }, newNo: number): DiffLine => ({
     type: 'ctx', newNo, oldNo: newNo + (gap.fromOld - gap.fromNew), text: content?.[newNo - 1] ?? '',
   });
   const pushLine = (key: string, line: DiffLine) =>
-    items.push(mode === 'unified' ? { kind: 'line', key, line } : { kind: 'pair', key, left: line, right: line });
+    items.push(layout === 'unified' ? { kind: 'line', key, line } : { kind: 'pair', key, left: line, right: line });
 
   for (let i = 0; i <= hunks.length; i++) {
     if (hunks.length === 0) break;
@@ -85,8 +91,18 @@ export function buildItems(
     if (last) break;
     const h = hunks[i];
     items.push({ kind: 'hunk', key: `h${i}`, header: h.header });
-    if (mode === 'unified') h.lines.forEach((line, j) => items.push({ kind: 'line', key: `h${i}-${j}`, line }));
+    if (layout === 'unified') h.lines.forEach((line, j) => items.push({ kind: 'line', key: `h${i}-${j}`, line }));
     else toSplitRows(h).forEach((r, j) => items.push({ kind: 'pair', key: `h${i}-${j}`, left: r.left, right: r.right }));
   }
+  return items;
+}
+
+/** Pre-flight rows: each block of findings as a header, then its lines (unified layout). */
+export function buildPreflightItems(blocks: Array<{ findings: Finding[]; lines: DiffLine[] }>): Item[] {
+  const items: Item[] = [];
+  blocks.forEach((b, i) => {
+    items.push({ kind: 'finding', key: `f${i}`, findings: b.findings });
+    b.lines.forEach((line, j) => items.push({ kind: 'line', key: `f${i}-${j}`, line }));
+  });
   return items;
 }

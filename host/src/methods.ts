@@ -73,6 +73,11 @@ function optIndex(p: Params, key: string): number {
   return v;
 }
 
+/** `ignoreWhitespace: true` -> `git diff -w`, so changes that only touch whitespace drop out of the diff. */
+function whitespaceArgs(p: Params): string[] {
+  return optBool(p, 'ignoreWhitespace') ? ['--ignore-all-space'] : [];
+}
+
 const isGitFailed = (e: unknown): boolean => e instanceof HostError && e.code === 'GIT_FAILED';
 
 function tryRealpath(p: string): string | null {
@@ -340,12 +345,13 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const oldPath = optRelPath(p, 'oldPath');
       const allowLarge = optBool(p, 'allowLarge');
       const chunk = optIndex(p, 'chunk');
+      const ws = whitespaceArgs(p);
       const r = await openRepo(repoId);
       const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
       const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
-      const key = JSON.stringify(['diff', r.cfg.gitPath, repoId, fromSha, toSha, paths]);
+      const key = JSON.stringify(['diff', r.cfg.gitPath, repoId, fromSha, toSha, paths, ws]);
       const d = await diffText(key, async () => {
-        const out = await r.git(['--literal-pathspecs', 'diff', '-M', '--unified=3', ...DIFF_FLAGS, fromSha, toSha, '--', ...paths]);
+        const out = await r.git(['--literal-pathspecs', 'diff', '-M', '--unified=3', ...ws, ...DIFF_FLAGS, fromSha, toSha, '--', ...paths]);
         return out.stdout;
       });
       return diffResult(d, allowLarge, chunk);
@@ -391,6 +397,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const oldPath = optRelPath(p, 'oldPath');
       const allowLarge = optBool(p, 'allowLarge');
       const chunk = optIndex(p, 'chunk');
+      const ws = whitespaceArgs(p);
       const r = await openRepo(repoId);
       const sha = await r.ref(commit);
       const remerge = versionAtLeast(await gitVersion(r.cfg.gitPath), 2, 36);
@@ -399,9 +406,9 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       if (path !== undefined) {
         // Both sides of a rename, so -M can pair them instead of showing a whole-file add.
         const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
-        const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, paths]);
+        const key = JSON.stringify(['merge', r.cfg.gitPath, repoId, sha, paths, ws]);
         const d = await diffText(key, async () => {
-          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', '-M', ...DIFF_FLAGS, sha, '--', ...paths]);
+          const out = await r.git(['--literal-pathspecs', 'show', mode, '--format=', '-M', ...ws, ...DIFF_FLAGS, sha, '--', ...paths]);
           return out.stdout;
         });
         return diffResult(d, allowLarge, chunk);

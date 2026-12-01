@@ -1,19 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DiffSkeleton } from '../ui/Skeleton';
 import type { FileChange, FileContentResult, FileDiffResult } from '../../../shared/types';
+import type { DiffMode } from '../lib/diffMode';
+import type { DiffLine } from '../lib/diffParse';
 import { parseUnifiedDiff, type Hunk } from '../lib/diffParse';
 import { hostClient } from '../lib/hostClient';
 import { languageFor } from '../lib/highlight';
-import { applyExpand, buildItems, type Controls, type Expansions, type ExpandDir } from './diffItems';
-import { DiffRows } from './DiffRows';
+import { findingBlocks, type Finding } from '../lib/preflight';
+import { hunkWordRanges, type Range } from '../lib/wordDiff';
+import { applyExpand, buildItems, buildPreflightItems, type Controls, type Expansions, type ExpandDir } from './diffItems';
+import { DiffRows, type NotesHandlers } from './DiffRows';
 
 export interface DiffViewProps {
   repoId: string;
   file: FileChange;
   from: string;
   to: string;
-  mode: 'split' | 'unified';
+  mode: DiffMode;
   source?: { kind: 'merge'; commit: string };
+  /** `git diff -w`: changes that only touch whitespace are left out. */
+  ignoreWhitespace?: boolean;
+  /** Private line notes for this file (whole-branch view only). */
+  notes?: NotesHandlers;
+  /** Pre-flight findings for this file; undefined while the scan hasn't reached it. */
+  findings?: Finding[];
 }
 
 /** Changed lines (additions + deletions) above which a diff starts collapsed behind "Load diff". */
@@ -33,14 +43,16 @@ export function __clearDiffCache(): void {
 }
 
 const diffKey = (p: DiffViewProps) =>
-  [p.repoId, p.from, p.to, p.file.path, p.source ? `merge:${p.source.commit}` : ''].join('|');
+  [p.repoId, p.from, p.to, p.file.path, p.source ? `merge:${p.source.commit}` : '', p.ignoreWhitespace ? 'w' : ''].join('|');
 
 async function fetchDiffText(p: DiffViewProps, large: boolean): Promise<string | null> {
   const method = p.source ? 'mergeCommitDiff' : 'fileDiff';
   const oldPath = p.file.oldPath ? { oldPath: p.file.oldPath } : {};
+  // Sent only when on, so a host older than the option sees the same requests as before.
+  const ws = p.ignoreWhitespace ? { ignoreWhitespace: true } : {};
   const params = p.source
-    ? { repo: p.repoId, commit: p.source.commit, path: p.file.path, ...oldPath }
-    : { repo: p.repoId, from: p.from, to: p.to, path: p.file.path, ...oldPath };
+    ? { repo: p.repoId, commit: p.source.commit, path: p.file.path, ...oldPath, ...ws }
+    : { repo: p.repoId, from: p.from, to: p.to, path: p.file.path, ...oldPath, ...ws };
   if (!large) {
     const r = await hostClient.call<FileDiffResult>(method, params);
     if (r.kind === 'tooLarge') return null;
@@ -145,6 +157,7 @@ function DiffViewInner(p: DiffViewProps) {
   }, [view, binaryFile]);
 
   const hunks = view.kind === 'ready' ? view.parsed.hunks : null;
+  const marks = useMemo(() => (hunks ? hunkWordRanges(hunks) : undefined), [hunks]);
   const canExpand = file.status !== 'D';
   const lang = useMemo(() => languageFor(file.path), [file.path]);
 
@@ -187,6 +200,22 @@ function DiffViewInner(p: DiffViewProps) {
     [hunks, expansions, content, mode, canExpand],
   );
 
+  const { preflightItems, flags } = useMemo(() => {
+    if (mode !== 'preflight' || !hunks || !p.findings) return { preflightItems: [], flags: undefined };
+    const blocks = findingBlocks(hunks, p.findings);
+    const byLine = new Map<number, Range[]>();
+    for (const f of p.findings) byLine.set(f.line, [...(byLine.get(f.line) ?? []), f.range]);
+    const map = new WeakMap<DiffLine, Range[]>();
+    for (const b of blocks) {
+      for (const l of b.lines) {
+        const r = l.type === 'add' && l.newNo !== null ? byLine.get(l.newNo) : undefined;
+        // Overlapping matches (two checks on one span) are merged so marks never nest.
+        if (r) map.set(l, mergeRanges(r));
+      }
+    }
+    return { preflightItems: buildPreflightItems(blocks), flags: map };
+  }, [mode, hunks, p.findings]);
+
   if (binaryFile) return <div className="diff-note">Binary file changed</div>;
   switch (view.kind) {
     case 'gate':
@@ -214,14 +243,57 @@ function DiffViewInner(p: DiffViewProps) {
           <button type="button" className="button" onClick={() => setView({ kind: 'loading', large: view.large })}>Retry</button>
         </div>
       );
-    case 'ready':
+    case 'ready': {
       if (view.parsed.binary) return <div className="diff-note">Binary file changed</div>;
-      if (view.parsed.hunks.length === 0) return <div className="diff-note">No content changes</div>;
-      return <DiffRows items={items} mode={mode} lang={lang} onExpand={expand} onRetry={retryExpand} />;
+      if (view.parsed.hunks.length === 0) {
+        return <div className="diff-note">{p.ignoreWhitespace ? 'Only whitespace changed' : 'No content changes'}</div>;
+      }
+      if (mode === 'preflight') {
+        if (!p.findings) return <DiffSkeleton label="Checking…" />;
+        if (p.findings.length === 0) return <div className="diff-note">Nothing to flag in this file.</div>;
+        return (
+          <DiffRows
+            items={preflightItems} mode={mode} lang={lang} onExpand={expand} marks={marks} notes={p.notes} flags={flags}
+          />
+        );
+      }
+      return (
+        <DiffRows
+          items={items} mode={mode} lang={lang} onExpand={expand} onRetry={retryExpand} marks={marks} notes={p.notes}
+        />
+      );
+    }
   }
 }
 
 /** Remounts (dropping expansion and load state) whenever the diff being shown changes. */
 export function DiffView(p: DiffViewProps) {
   return <DiffViewInner key={diffKey(p)} {...p} />;
+}
+
+function mergeRanges(ranges: Range[]): Range[] {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of sorted) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * One file's parsed diff for the pre-flight scan, through the same cache the cards use (so a card
+ * that scrolls into view later doesn't fetch again). 'tooLarge' when the helper won't send it whole.
+ */
+export async function loadParsedDiff(p: Pick<DiffViewProps, 'repoId' | 'file' | 'from' | 'to' | 'source' | 'ignoreWhitespace'>): Promise<Parsed | 'tooLarge'> {
+  const props = { ...p, mode: 'unified' } as DiffViewProps;
+  const key = diffKey(props);
+  const hit = diffCache.get(key);
+  if (hit) return hit;
+  const text = await fetchDiffText(props, false);
+  if (text === null) return 'tooLarge';
+  const parsed = parseUnifiedDiff(text);
+  diffCache.set(key, parsed);
+  return parsed;
 }
