@@ -42,6 +42,8 @@ export interface DiffCardProps {
   editorName?: string;
   /** Pre-flight findings (pre-flight view only). */
   findings?: Finding[];
+  /** Pre-flight: why this file was not scanned, or null. */
+  notChecked?: string | null;
 }
 
 export function fileTitle(file: FileChange): string {
@@ -140,7 +142,7 @@ export function DiffCard(p: DiffCardProps) {
             ? (
               <DiffView
                 repoId={p.repoId} file={file} from={p.from} to={p.to} mode={p.mode} source={p.source}
-                ignoreWhitespace={p.ignoreWhitespace} notes={p.notes} findings={p.findings}
+                ignoreWhitespace={p.ignoreWhitespace} notes={p.notes} findings={p.findings} notChecked={p.notChecked}
               />
             )
             : <DiffSkeleton label="Loading diff…" />}

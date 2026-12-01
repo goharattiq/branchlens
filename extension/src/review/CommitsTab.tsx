@@ -197,8 +197,9 @@ export function CommitsTab({ commits, selection, hint, onSelect }: CommitsTabPro
         </Blankslate>
       ) : (
         <ul className="commit-list" role="listbox" aria-label="Commits" aria-multiselectable="true">
-          {groups.map((g) => (
-            <li key={g.day} role="presentation" className="commit-group">
+          {groups.map((g, i) => (
+            // A day can recur (author dates out of order after a rebase), so the day alone isn't unique.
+            <li key={`${g.day}#${i}`} role="presentation" className="commit-group">
               <p className="commit-day">
                 <span className="commit-day-label">{dayLabel(g.day, Date.now())}</span>
                 <span className="commit-day-count">{g.commits.length}</span>

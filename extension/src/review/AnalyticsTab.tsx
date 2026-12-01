@@ -4,7 +4,7 @@ import {
   analyze, CATEGORY_LABEL, skippedByRules, type BranchAnalytics, type FileCategory, type SkippedStats, type Slice,
 } from '../lib/analytics';
 import { useSkipRules } from '../lib/useSkipRules';
-import { relativeTime } from '../lib/time';
+import { dayKey, relativeTime } from '../lib/time';
 import { Blankslate } from '../ui/Blankslate';
 import { CopyButton } from '../ui/CopyButton';
 import { Icon, type IconName } from '../ui/Icon';
@@ -96,14 +96,24 @@ function Activity({ perDay }: { perDay: Array<{ day: string; count: number }> })
   );
 }
 
-/** Days between the first and last commit, so a quiet day is visible as a gap. Capped at 60 columns. */
-function fillGaps(perDay: Array<{ day: string; count: number }>): Array<{ day: string; count: number }> {
+/** At most this many day columns; a longer branch shows its most recent days. */
+const MAX_DAYS = 60;
+
+/**
+ * Days between the first and last commit, so a quiet day is visible as a gap. Capped at MAX_DAYS
+ * columns, counted back from the last commit. Keys are local calendar days, like the `perDay` keys
+ * (lib/time dayKey); `toISOString` would give the UTC date, a day early east of UTC.
+ */
+export function fillGaps(perDay: Array<{ day: string; count: number }>): Array<{ day: string; count: number }> {
   const counts = new Map(perDay.map((d) => [d.day, d.count]));
   const out: Array<{ day: string; count: number }> = [];
-  const at = new Date(`${perDay[0].day}T00:00:00`);
+  const first = new Date(`${perDay[0].day}T00:00:00`);
   const end = new Date(`${perDay[perDay.length - 1].day}T00:00:00`);
-  for (let i = 0; at <= end && i < 60; i++) {
-    const key = at.toISOString().slice(0, 10);
+  const at = new Date(end);
+  at.setDate(at.getDate() - (MAX_DAYS - 1));
+  if (at < first) at.setTime(first.getTime());
+  while (at <= end) {
+    const key = dayKey(at.getTime() / 1000);
     out.push({ day: key, count: counts.get(key) ?? 0 });
     at.setDate(at.getDate() + 1);
   }

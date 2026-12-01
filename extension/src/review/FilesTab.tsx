@@ -23,6 +23,7 @@ import { PreflightSummary } from './PreflightSummary';
 import { usePreflight } from './usePreflight';
 import { SEVERITY_ORDER, type Finding } from '../lib/preflight';
 import { useReviewEnv } from './ReviewEnv';
+import { useIgnoreWhitespaceSupported } from '../lib/helperInfo';
 import { ShortcutHelp } from './ShortcutHelp';
 import { useShortcuts } from './useShortcuts';
 
@@ -113,19 +114,32 @@ export function FilesTab(props: FilesTabProps) {
   );
   const hiddenViewed = matching.length - listed.length;
 
+  // An older helper ignores `ignoreWhitespace`; the toggle is then off rather than claiming to work.
+  const wsSupported = useIgnoreWhitespaceSupported();
+  const ignoreWhitespace = prefs.ignoreWhitespace && wsSupported;
+
   // Pre-flight: scan the whole comparison, then list only the files with something to fix.
   const preflightOn = mode === 'preflight';
   const pf = usePreflight({
     enabled: preflightOn, files, repoId, from, to, source,
-    ignoreWhitespace: prefs.ignoreWhitespace, isSkipped: (f) => skipRule(f) !== null,
+    ignoreWhitespace, isSkipped: (f) => skipRule(f) !== null,
   });
   const [checkFilter, setCheckFilter] = useState<string | null>(null);
   const [showClean, setShowClean] = useState(false);
+  /** Undefined while the file is waiting to be scanned, so its card says "Checking…" rather than clean. */
   const findingsOf = useCallback((f: FileChange): Finding[] | undefined => {
     const r = pf.results.get(f.path);
-    if (r?.kind !== 'done') return r ? [] : undefined;
+    if (!r || r.kind === 'pending') return undefined;
+    if (r.kind !== 'done') return [];
     return checkFilter ? r.findings.filter((x) => x.checkId === checkFilter) : r.findings;
   }, [pf.results, checkFilter]);
+  /** Why a file was left out of the scan, so its card doesn't read as clean. */
+  const notCheckedOf = (f: FileChange): string | null => {
+    const r = pf.results.get(f.path);
+    if (r?.kind === 'skipped') return r.reason;
+    if (r?.kind === 'error') return `the scan failed (${r.message})`;
+    return null;
+  };
   const flagged = useMemo(() => {
     if (!preflightOn) return [];
     const worst = (f: FileChange) => Math.min(3, ...(findingsOf(f) ?? []).map((x) => SEVERITY_ORDER[x.severity]));
@@ -260,8 +274,16 @@ export function FilesTab(props: FilesTabProps) {
     const f = files.find((x) => x.path === n.path);
     if (!f) return;
     if (!isExpanded(f)) toggleExpanded(f);
+    // The file may be out of the list: filtered, hidden as viewed, or not flagged by Pre-flight.
+    // Bring it back; its card only registers once it renders, so select on the next frame then.
+    const listedNow = visible.some((x) => x.path === f.path);
     if (query) setQuery('');
-    select(n.path);
+    if (!listedNow) {
+      if (prefs.hideViewed && viewedOf(f) === 'viewed') updatePrefs({ hideViewed: false });
+      if (preflightOn) { setCheckFilter(null); setShowClean(true); }
+    }
+    if (listedNow) select(n.path);
+    else requestAnimationFrame(() => select(n.path));
     // The diff may still be loading; give it a moment, then centre the note itself.
     setTimeout(() => {
       document.querySelector(`[data-note-id="${CSS.escape(n.id)}"]`)?.scrollIntoView?.({ block: 'center' });
@@ -323,9 +345,9 @@ export function FilesTab(props: FilesTabProps) {
 
   if (!ready) return <FilesSkeleton />;
 
-  const toggle = (on: boolean, label: string, hint: string, icon: Parameters<typeof Icon>[0]['name'], onClick: () => void) => (
+  const toggle = (on: boolean, label: string, hint: string, icon: Parameters<typeof Icon>[0]['name'], onClick: () => void, disabled = false) => (
     <button
-      type="button" aria-pressed={on} aria-label={label} onClick={onClick}
+      type="button" aria-pressed={on} aria-label={label} onClick={onClick} disabled={disabled}
       {...tip(hint, { dir: 's', className: `toolbar-icon${on ? ' is-active' : ''}` })}
     ><Icon name={icon} /></button>
   );
@@ -412,9 +434,10 @@ export function FilesTab(props: FilesTabProps) {
                 </button>
               ))}
             </div>
-            {toggle(prefs.ignoreWhitespace, 'Hide whitespace changes',
-              prefs.ignoreWhitespace ? 'Whitespace changes hidden (git diff -w)' : 'Hide whitespace changes',
-              'whitespace', () => updatePrefs({ ignoreWhitespace: !prefs.ignoreWhitespace }))}
+            {toggle(ignoreWhitespace, 'Hide whitespace changes',
+              !wsSupported ? 'Update the BranchLens helper to hide whitespace changes'
+                : ignoreWhitespace ? 'Whitespace changes hidden (git diff -w)' : 'Hide whitespace changes',
+              'whitespace', () => updatePrefs({ ignoreWhitespace: !prefs.ignoreWhitespace }), !wsSupported)}
             {toggle(prefs.wrap, 'Wrap lines', prefs.wrap ? 'Long lines wrap' : 'Long lines scroll sideways', 'wrap',
               () => updatePrefs({ wrap: !prefs.wrap }))}
             <span className="toolbar-sep" aria-hidden="true" />
@@ -471,10 +494,11 @@ export function FilesTab(props: FilesTabProps) {
               saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
               registerRef={register(f.path)}
               active={active === f.path}
-              ignoreWhitespace={prefs.ignoreWhitespace}
+              ignoreWhitespace={ignoreWhitespace}
               wrap={prefs.wrap}
               notes={notesFor(f)}
               findings={preflightOn ? findingsOf(f) : undefined}
+              notChecked={preflightOn ? notCheckedOf(f) : null}
               editorHref={f.status === 'D' ? null : hrefFor(f)} editorName={editorName}
             />
           ))}

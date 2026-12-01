@@ -80,4 +80,11 @@ describe('compareUrl', () => {
     expect(body.length).toBe(6000);
     expect(body.endsWith('…')).toBe(true);
   });
+
+  it('never splits an emoji at the cut (a lone surrogate would make encoding throw)', () => {
+    const notes = `${'a'.repeat(5998)}😀${'b'.repeat(100)}`;
+    const url = compareUrl('o/r', 'main', 'feat/x', notes);
+    const body = decodeURIComponent(url.split('&body=')[1]);
+    expect(body).toBe(`${'a'.repeat(5998)}😀…`);
+  });
 });

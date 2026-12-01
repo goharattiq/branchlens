@@ -139,6 +139,8 @@ describe('versions', () => {
     expect(info.gitVersion).toBe(real);
     const [maj, min] = real.split('.').map(Number);
     expect(info.supportsRemergeDiff).toBe(maj > 2 || (maj === 2 && min >= 36));
+    // The extension offers "Hide whitespace changes" only to a helper that says it honours it.
+    expect(info.supportsIgnoreWhitespace).toBe(true);
   });
 });
 

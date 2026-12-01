@@ -20,6 +20,12 @@ describe('readSettingsFile', () => {
     }))).toEqual({ preflight: { disabled: [], custom: [{ id: 'd', label: 'M', pattern: 'y', severity: 'info' }] } });
   });
 
+  it('keeps only well-formed notes', () => {
+    const good = { id: 'n', path: 'a.ts', side: 'new', line: 3, text: 'fix', quote: 'x', createdAt: 1 };
+    expect(readSettingsFile(file({ notes: { k: [good, { text: 1 }, null, { ...good, side: 'left' }] } })))
+      .toEqual({ notes: { k: [good] } });
+  });
+
   it('rejects non-JSON, foreign files and files with nothing usable', () => {
     expect(() => readSettingsFile('{')).toThrow('not JSON');
     expect(() => readSettingsFile(JSON.stringify({ format: 'other', data: {} }))).toThrow('not a BranchLens settings file');

@@ -30,4 +30,8 @@ export interface FileDiffChunk { text: string; nextChunk: number | null }
 export type FileDiffResult = ({ kind: 'diff' } & FileDiffChunk) | { kind: 'tooLarge'; bytes: number };
 /** `fileContent`: the file's text, or why it can't be shown in full (over ~900 KB is `tooLarge`). */
 export type FileContentResult = { text: string } | { binary: true } | { tooLarge: true };
-export interface HostInfo { version: string; gitVersion: string; supportsRemergeDiff: boolean }
+export interface HostInfo {
+  version: string; gitVersion: string; supportsRemergeDiff: boolean;
+  /** `fileDiff`/`mergeCommitDiff` honour `ignoreWhitespace`; absent from helpers older than the option. */
+  supportsIgnoreWhitespace?: boolean;
+}

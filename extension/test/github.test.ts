@@ -81,6 +81,9 @@ describe('stripForkPrefix', () => {
   it('keeps plain names and drops the owner', () => {
     expect(stripForkPrefix('main')).toBe('main');
     expect(stripForkPrefix('fork:feature/x')).toBe('feature/x');
+    // A fork with its own repo name: owner:repo:branch, as github.com accepts in compare URLs.
+    expect(stripForkPrefix('alice:r-fork:feature')).toBe('feature');
+    expect(parseGitHubUrl('https://github.com/o/r/compare/main...alice:r-fork:feature')?.compare).toBe('feature');
   });
 });
 

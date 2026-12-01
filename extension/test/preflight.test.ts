@@ -90,3 +90,19 @@ describe('findingBlocks', () => {
     ]);
   });
 });
+
+describe('focused and skipped tests vs. method calls', () => {
+  const hit = (id: string, text: string) => BUILTIN_CHECKS.find((c) => c.id === id)!.pattern.test(text);
+
+  it('does not take a .fit( / .xit( method call for a test', () => {
+    expect(hit('focused-test', 'clf.fit(X_train, y_train)')).toBe(false);
+    expect(hit('focused-test', 'fitAddon.fit()')).toBe(false);
+    expect(hit('skipped-test', 'obj.xit()')).toBe(false);
+  });
+
+  it('still flags the real thing', () => {
+    expect(hit('focused-test', "fit('saves', () => {})")).toBe(true);
+    expect(hit('focused-test', '  fdescribe("x", () => {})')).toBe(true);
+    expect(hit('skipped-test', "xit('saves', () => {})")).toBe(true);
+  });
+});

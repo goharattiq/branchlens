@@ -27,9 +27,12 @@ const RESERVED_OWNERS = new Set([
 
 const isHostGitHub = (host: string) => host === 'github.com' || host === 'www.github.com';
 
-/** `fork-owner:branch` -> `branch`; a plain name is returned unchanged. */
+/**
+ * `fork-owner:branch` or `fork-owner:repo:branch` -> `branch`; a plain name is returned unchanged.
+ * Git branch names can't contain `:`, so everything up to the last one is the fork's qualifier.
+ */
 export function stripForkPrefix(ref: string): string {
-  const at = ref.indexOf(':');
+  const at = ref.lastIndexOf(':');
   return at === -1 ? ref : ref.slice(at + 1);
 }
 

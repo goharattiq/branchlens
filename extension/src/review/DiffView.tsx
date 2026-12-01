@@ -24,6 +24,8 @@ export interface DiffViewProps {
   notes?: NotesHandlers;
   /** Pre-flight findings for this file; undefined while the scan hasn't reached it. */
   findings?: Finding[];
+  /** Pre-flight: why the scan left this file out (too large, failed, …), or null. */
+  notChecked?: string | null;
 }
 
 /** Changed lines (additions + deletions) above which a diff starts collapsed behind "Load diff". */
@@ -108,6 +110,9 @@ function contentFrom(hit: FileText): Content {
   return 'tooLarge' in hit ? TOO_LARGE_TO_EXPAND : { kind: 'unavailable' };
 }
 
+/** git older than 2.36 answers a merge's own diff with a combined diff (`@@@` hunks), not a unified one. */
+const isCombined = (p: Pick<DiffViewProps, 'source'>, text: string) => !!p.source && /^@@@ /m.test(text);
+
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function DiffViewInner(p: DiffViewProps) {
@@ -144,7 +149,7 @@ function DiffViewInner(p: DiffViewProps) {
         if (!live) return;
         if (text === null) { setView({ kind: 'tooLarge' }); return; }
         // git older than 2.36 falls back to a combined diff (`@@@` hunk headers) for merges; it is not a unified diff.
-        if (p.source && /^@@@ /m.test(text)) { setView({ kind: 'combined' }); return; }
+        if (isCombined(p, text)) { setView({ kind: 'combined' }); return; }
         const parsed = parseUnifiedDiff(text);
         diffCache.set(key, parsed);
         setView({ kind: 'ready', parsed });
@@ -217,6 +222,8 @@ function DiffViewInner(p: DiffViewProps) {
   }, [mode, hunks, p.findings]);
 
   if (binaryFile) return <div className="diff-note">Binary file changed</div>;
+  // Pre-flight left this file out (too large, failed, …): say so rather than read as clean.
+  if (mode === 'preflight' && p.notChecked) return <div className="diff-note">Not checked: {p.notChecked}.</div>;
   switch (view.kind) {
     case 'gate':
       return (
@@ -284,15 +291,17 @@ function mergeRanges(ranges: Range[]): Range[] {
 
 /**
  * One file's parsed diff for the pre-flight scan, through the same cache the cards use (so a card
- * that scrolls into view later doesn't fetch again). 'tooLarge' when the helper won't send it whole.
+ * that scrolls into view later doesn't fetch again). 'tooLarge' when the helper won't send it whole;
+ * 'combined' for a merge diff from git older than 2.36, which the card refuses too (and is not cached).
  */
-export async function loadParsedDiff(p: Pick<DiffViewProps, 'repoId' | 'file' | 'from' | 'to' | 'source' | 'ignoreWhitespace'>): Promise<Parsed | 'tooLarge'> {
+export async function loadParsedDiff(p: Pick<DiffViewProps, 'repoId' | 'file' | 'from' | 'to' | 'source' | 'ignoreWhitespace'>): Promise<Parsed | 'tooLarge' | 'combined'> {
   const props = { ...p, mode: 'unified' } as DiffViewProps;
   const key = diffKey(props);
   const hit = diffCache.get(key);
   if (hit) return hit;
   const text = await fetchDiffText(props, false);
   if (text === null) return 'tooLarge';
+  if (isCombined(p, text)) return 'combined';
   const parsed = parseUnifiedDiff(text);
   diffCache.set(key, parsed);
   return parsed;

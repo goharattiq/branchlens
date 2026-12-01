@@ -33,7 +33,11 @@ export function comparePushed(branches: BranchList | null | undefined, compare: 
 
 /** A branch name for a URL path: encoded, but with its slashes kept, as GitHub writes them. */
 const seg = (name: string) => encodeURIComponent(bareBranch(name)).replace(/%2F/g, '/');
-const truncate = (s: string) => (s.length <= BODY_MAX ? s : `${s.slice(0, BODY_MAX - 1)}…`);
+/** Cuts on code points, so an emoji is never split into a lone surrogate (encodeURIComponent throws on one). */
+const truncate = (s: string) => {
+  const chars = Array.from(s);
+  return chars.length <= BODY_MAX ? s : `${chars.slice(0, BODY_MAX - 1).join('')}…`;
+};
 
 /**
  * The github.com compare page for `base...compare`, with the pull request form open. A `body` is the

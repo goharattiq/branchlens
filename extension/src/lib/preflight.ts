@@ -52,7 +52,7 @@ export const BUILTIN_CHECKS: ReadonlyArray<Check> = [
     label: 'Focused test',
     description: '.only / fit / fdescribe makes the suite skip every other test.',
     severity: 'error',
-    pattern: /\b(?:describe|it|test|context|suite)\.only\s*\(|\bf(?:it|describe)\s*\(/,
+    pattern: /\b(?:describe|it|test|context|suite)\.only\s*\(|(?<![.\w$])f(?:it|describe)\s*\(/,
     paths: CODE,
   },
   {
@@ -76,7 +76,7 @@ export const BUILTIN_CHECKS: ReadonlyArray<Check> = [
     label: 'Skipped test',
     description: '.skip / xit / xdescribe silently turns a test off.',
     severity: 'warning',
-    pattern: /\b(?:describe|it|test|context|suite)\.skip\s*\(|\bx(?:it|describe|test)\s*\(/,
+    pattern: /\b(?:describe|it|test|context|suite)\.skip\s*\(|(?<![.\w$])x(?:it|describe|test)\s*\(/,
     paths: CODE,
   },
   {

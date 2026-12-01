@@ -88,5 +88,7 @@ describe('matchRef', () => {
 
   it('does not take a branch whose name merely ends the same way', () => {
     expect(matchRef(list([['origin/my-feature', 'remote']]), 'feature', 'local')).toBeNull();
+    expect(matchRef(list([['origin/alice/fix', 'remote']]), 'fix', 'local')).toBeNull();
+    expect(matchRef(list([['upstream/release/main', 'remote']]), 'main', 'remote')).toBeNull();
   });
 });

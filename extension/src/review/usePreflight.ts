@@ -90,6 +90,7 @@ export function usePreflight(opts: {
         try {
           const parsed = await loadParsedDiff({ repoId, file: f, from, to, source, ignoreWhitespace });
           if (parsed === 'tooLarge') settle(f.path, { kind: 'skipped', reason: 'too large to scan' });
+          else if (parsed === 'combined') settle(f.path, { kind: 'skipped', reason: 'combined merge diff (needs git 2.36+)' });
           else settle(f.path, { kind: 'done', findings: scanHunks(f.path, parsed.hunks, checks) });
         } catch (e) {
           settle(f.path, { kind: 'error', message: e instanceof Error ? e.message : String(e) });

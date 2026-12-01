@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_PREFLIGHT } from '../lib/preflight';
-import { storage, type StorageShape } from '../lib/storage';
+import { storage, type Note, type StorageShape } from '../lib/storage';
 import { Icon } from '../ui/Icon';
 import { Section } from './controls';
 import { errorMessage } from './errorMessage';
@@ -19,6 +19,10 @@ export interface SettingsFile {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isNote = (v: unknown): v is Note => isObject(v)
+  && typeof v.id === 'string' && typeof v.path === 'string' && typeof v.text === 'string' && typeof v.quote === 'string'
+  && (v.side === 'old' || v.side === 'new') && isFiniteNumber(v.line) && isFiniteNumber(v.createdAt);
 
 /**
  * Checks an imported file key by key and keeps only well-formed values, so a hand-edited or foreign
@@ -48,7 +52,14 @@ export function readSettingsFile(text: string): Partial<Pick<StorageShape, Expor
         && typeof c.label === 'string' && ['error', 'warning', 'info'].includes(c.severity as string)) as StorageShape['preflight']['custom'],
     };
   }
-  if (isObject(d.notes) && Object.values(d.notes).every(Array.isArray)) out.notes = d.notes as StorageShape['notes'];
+  if (isObject(d.notes) && Object.values(d.notes).every(Array.isArray)) {
+    // Each note is checked too: the review page reads every field of every note.
+    const notes: StorageShape['notes'] = {};
+    for (const [key, list] of Object.entries(d.notes as Record<string, unknown[]>)) {
+      notes[key] = list.filter(isNote);
+    }
+    out.notes = notes;
+  }
   if (Object.keys(out).length === 0) throw new Error('The file has no settings BranchLens can use.');
   return out;
 }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { diffLayout, type DiffMode } from '../lib/diffMode';
 import type { DiffLine } from '../lib/diffParse';
 import { highlightLine } from '../lib/highlight';
@@ -262,7 +262,10 @@ export function DiffRows({ items, mode, lang, onExpand, onRetry, marks, notes, f
               const changed = it.line.type !== 'ctx';
               const start = changed && !prevChanged;
               prevChanged = changed;
-              return [
+              // Keyed fragment: a bare array here is matched by position, so inserting rows above
+              // (an expand) would remount every row below it and drop a half-typed note.
+              return (
+                <Fragment key={it.key}>
                 <tr
                   key={it.key} className={`diff-row ${it.line.type}${flags?.has(it.line) ? ' is-flagged' : ''}`}
                   data-change-start={start && mode !== 'preflight' ? 'true' : undefined}
@@ -274,24 +277,27 @@ export function DiffRows({ items, mode, lang, onExpand, onRetry, marks, notes, f
                     <span className="diff-mark">{MARK[it.line.type]}</span>
                     <Code text={it.line.text} lang={lang} ranges={marks?.get(it.line)} flag={flags?.get(it.line)} />
                   </td>
-                </tr>,
-                noteRows(it.key, [anchorOf(it.line)]),
-              ];
+                </tr>
+                {noteRows(it.key, [anchorOf(it.line)])}
+                </Fragment>
+              );
             }
             case 'pair': {
               const kind = it.left && it.right && it.left === it.right ? 'ctx' : 'change';
               const start = kind === 'change' && !prevChanged;
               prevChanged = kind === 'change';
               const same = it.left === it.right;
-              return [
+              return (
+                <Fragment key={it.key}>
                 <tr key={it.key} className={`diff-row ${kind}`} data-change-start={start ? 'true' : undefined}>
                   <Num n={it.left?.oldNo ?? null} />
                   <Cell line={it.left} side="left" lang={lang} ranges={it.left ? marks?.get(it.left) : undefined} onAdd={same ? undefined : startNote} />
                   <Num n={it.right?.newNo ?? null} />
                   <Cell line={it.right} side="right" lang={lang} ranges={it.right ? marks?.get(it.right) : undefined} onAdd={startNote} />
-                </tr>,
-                noteRows(it.key, [it.left && !same ? anchorOf(it.left) : null, it.right ? anchorOf(it.right) : null]),
-              ];
+                </tr>
+                {noteRows(it.key, [it.left && !same ? anchorOf(it.left) : null, it.right ? anchorOf(it.right) : null])}
+                </Fragment>
+              );
             }
           }
         })}

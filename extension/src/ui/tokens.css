@@ -157,10 +157,6 @@
     --shadow-floating: 0 0 0 1px #30363d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
 
     --diff-add-bg: #2ea04326;
-  --diff-add-word-bg: #2ea04366;
-  --diff-del-word-bg: #f8514966;
-  --header-bgColor: #161b22e6;
-  --flash-bgColor: #bb800940;
     --diff-add-word-bg: #2ea04366;
     --diff-del-word-bg: #f8514966;
     --header-bgColor: #161b22e6;
@@ -237,6 +233,10 @@
   --shadow-floating: 0 0 0 1px #30363d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
 
   --diff-add-bg: #2ea04326;
+  --diff-add-word-bg: #2ea04366;
+  --diff-del-word-bg: #f8514966;
+  --header-bgColor: #161b22e6;
+  --flash-bgColor: #bb800940;
   --diff-add-num-bg: #3fb9504d;
   --diff-del-bg: #f8514926;
   --diff-del-num-bg: #f851494d;

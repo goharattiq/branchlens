@@ -66,7 +66,8 @@ const has = (list: BranchList, name: string) => list.branches.some((b) => b.name
 export function matchRef(list: BranchList, name: string, prefer: 'local' | 'remote'): string | null {
   const local = has(list, name) ? name : null;
   const tracking = has(list, `origin/${name}`) ? `origin/${name}` : null;
-  const other = list.branches.find((b) => b.kind === 'remote' && b.name.endsWith(`/${name}`))?.name ?? null;
+  // `upstream/feature` stands for `feature`; `origin/team/feature` does not.
+  const other = list.branches.find((b) => b.kind === 'remote' && b.name.slice(b.name.indexOf('/') + 1) === name)?.name ?? null;
   const order = prefer === 'local' ? [local, tracking, other] : [tracking, local, other];
   return order.find((r): r is string => r !== null) ?? null;
 }

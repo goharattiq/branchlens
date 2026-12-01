@@ -70,16 +70,20 @@ export function initTooltips(): void {
   document.body.appendChild(bubble);
 
   let current: Element | null = null;
+  /** The control whose bubble is waiting out SHOW_DELAY; leaving it must cancel the wait. */
+  let pending: Element | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const hide = () => {
     clearTimeout(timer);
     current = null;
+    pending = null;
     bubble.classList.remove('is-shown');
   };
 
   const show = (el: Element) => {
     const text = el.getAttribute('data-tooltip');
+    pending = null;
     if (!text) return;
     current = el;
     bubble.textContent = text;
@@ -88,22 +92,25 @@ export function initTooltips(): void {
   };
 
   const schedule = (el: Element, now: boolean) => {
-    if (el === current) return;
+    if (el === current || el === pending) return;
     clearTimeout(timer);
     if (now) show(el);
-    else timer = setTimeout(() => show(el), SHOW_DELAY);
+    else {
+      pending = el;
+      timer = setTimeout(() => show(el), SHOW_DELAY);
+    }
   };
 
   document.addEventListener('pointerover', (e) => {
     const el = (e.target as Element | null)?.closest?.('[data-tooltip]');
     if (el) schedule(el, false);
-    else if (current) hide();
+    else if (current || pending) hide();
   });
   document.addEventListener('pointerout', (e) => {
     const el = (e.target as Element | null)?.closest?.('[data-tooltip]');
     // Ignore moves that stay within the same tooltipped control.
     const to = (e as PointerEvent).relatedTarget as Element | null;
-    if (el && el === current && !(to && el.contains(to))) hide();
+    if (el && (el === current || el === pending) && !(to && el.contains(to))) hide();
   });
   // A click on the control should dismiss its tooltip rather than leave it hanging.
   document.addEventListener('pointerdown', hide, true);

@@ -258,7 +258,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     async hostInfo(): Promise<HostInfo> {
       const cfg = loadConfig(ctx.configFile);
       const gv = await gitVersion(cfg.gitPath);
-      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36) };
+      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true };
     },
 
     async getRoots(): Promise<string[]> {
