@@ -4,3 +4,4 @@ extension/dist/
 extension/extension-key.pem
 .superpowers/
 release/
+.idea
