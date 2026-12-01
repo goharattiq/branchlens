@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import type { Commit, CompareSummary, FileChange, FileStatus } from '../../shared/types';
 import {
-  analyze, categorize, commitStats, reviewMinutes, sizeVerdict, topFolder,
+  analyze, categorize, commitStats, reviewMinutes, sizeVerdict, skippedByRules, topFolder,
 } from '../src/lib/analytics';
+import { effectiveRules } from '../src/lib/rules';
 
 /** A text file change; pass null additions for a binary one. */
 function fc(path: string, status: FileStatus, additions: number | null, deletions: number | null): FileChange {
@@ -145,5 +146,44 @@ describe('analyze', () => {
       [],
     ));
     expect(a.byFile.map((f) => f.key)).toEqual(['big.ts', 'mid.ts', 'small.ts']);
+  });
+});
+
+describe('skippedByRules', () => {
+  const files = [
+    fc('package-lock.json', 'M', 900, 100),
+    fc('dist/app.js', 'M', 40, 10),
+    fc('dist/app.js.map', 'M', 5, 5),
+    fc('src/app.ts', 'M', 30, 10),
+    fc('assets/logo.png', 'A', null, null),
+  ];
+
+  it('totals the files and lines the rules set aside, and what is left to review', () => {
+    const s = skippedByRules(files, effectiveRules(null, undefined));
+    expect(s.files).toBe(3);
+    expect(s.additions).toBe(945);
+    expect(s.deletions).toBe(115);
+    expect(s.churn).toBe(1060);
+    expect(s.share).toBeCloseTo(1060 / 1100);
+    expect(s.left).toEqual({ files: 2, churn: 40 });
+  });
+
+  it('counts each file once, under the first rule it matches, so the rows add up', () => {
+    // dist/app.js.map matches both dist/ and *.map; dist/ comes first in the defaults.
+    const s = skippedByRules(files, effectiveRules(null, undefined));
+    expect(s.byRule.map((r) => [r.key, r.files])).toEqual([['package-lock.json', 1], ['dist/', 2]]);
+    expect(s.byRule.reduce((n, r) => n + r.files, 0)).toBe(s.files);
+  });
+
+  it('reports a repo rule ahead of a global one, with its level', () => {
+    const s = skippedByRules(files, effectiveRules(['*.lock'], ['assets/']));
+    expect(s.byRule).toEqual([{ key: 'assets/', level: 'repo', files: 1, additions: 0, deletions: 0 }]);
+    expect(s.churn).toBe(0);
+    expect(s.share).toBe(0);
+  });
+
+  it('is empty when no rule matches', () => {
+    const s = skippedByRules([fc('src/app.ts', 'M', 3, 1)], effectiveRules([], undefined));
+    expect(s).toMatchObject({ files: 0, churn: 0, share: 0, byRule: [], left: { files: 1, churn: 4 } });
   });
 });

@@ -3,15 +3,14 @@ import { countBySeverity, SEVERITY_ORDER } from '../lib/preflight';
 import { Icon } from '../ui/Icon';
 import { tip } from '../ui/Tooltip';
 import type { Preflight } from './usePreflight';
+import { openSettingsAt } from './openSettings';
 
 const NOUN: Record<Severity, [string, string]> = { error: ['error', 'errors'], warning: ['warning', 'warnings'], info: ['note', 'notes'] };
 const plural = (n: number, [one, many]: [string, string]) => `${n} ${n === 1 ? one : many}`;
 
 /** Opens Settings at the pre-flight section (a new tab; the review keeps its place). */
 export function openPreflightSettings(): void {
-  const url = chrome.runtime.getURL('options.html#preflight');
-  if (chrome.tabs?.create) void chrome.tabs.create({ url });
-  else window.open(url, '_blank');
+  openSettingsAt('preflight');
 }
 
 export interface PreflightSummaryProps {

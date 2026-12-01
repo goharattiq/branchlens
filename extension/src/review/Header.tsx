@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
 import type { RpcError } from '../lib/hostClient';
 import { relativeTime } from '../lib/time';
@@ -78,27 +77,7 @@ const TABS: ReadonlyArray<{ id: UrlState['tab']; label: string; icon: IconName; 
   { id: 'analytics', label: 'Analytics', icon: 'bolt', hint: 'What this branch adds up to: size, shape and commit health' },
 ];
 
-/**
- * The header is sticky; the files toolbar, file tree and card headers stick below it, so its height
- * is published as `--header-h` on the root element (and kept current as it wraps or a notice shows).
- */
-function useHeaderHeight() {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const publish = () => document.documentElement.style.setProperty('--header-h', `${el.offsetHeight}px`);
-    publish();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(publish);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return ref;
-}
-
 export function Header(p: HeaderProps) {
-  const headerRef = useHeaderHeight();
   const branchItems = p.branches?.branches ?? [];
   // While HEAD is detached, "HEAD" is a valid thing to compare.
   const compareItems =
@@ -111,7 +90,7 @@ export function Header(p: HeaderProps) {
   const percent = p.progress && p.progress.total ? (100 * p.progress.viewed) / p.progress.total : 0;
 
   return (
-    <header className="header" ref={headerRef}>
+    <header className="header">
       <div className="header-row header-context">
         <span className="header-brand"><Logo size={24} /><span className="header-wordmark">BranchLens</span></span>
         <Picker
@@ -149,7 +128,7 @@ export function Header(p: HeaderProps) {
               dir: 'sw', className: 'button icon-button',
             })}
           >
-            <Icon name="download" className={p.fetching ? 'is-busy' : undefined} />
+            <Icon name={p.fetching ? 'sync' : 'download'} className={p.fetching ? 'is-busy' : undefined} />
           </button>
           <button
             type="button" disabled={!p.repoId || p.refreshing} onClick={p.onRefresh}

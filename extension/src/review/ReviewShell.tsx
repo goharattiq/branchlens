@@ -141,9 +141,9 @@ export function ReviewShell() {
             onSelect={commitView.select}
           />
         )}
-        {state.tab === 'analytics' && s && state.base && state.compare && (
+        {state.tab === 'analytics' && s && state.repo && state.base && state.compare && (
           <AnalyticsTab
-            summary={s} base={state.base} compare={state.compare}
+            summary={s} repoId={state.repo} base={state.base} compare={state.compare}
             onOpenFiles={() => sel.setTab('files')}
           />
         )}

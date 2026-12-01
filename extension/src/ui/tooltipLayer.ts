@@ -117,7 +117,12 @@ export function initTooltips(): void {
     if (el && el === current) hide();
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-  // Any scroll moves the anchor out from under the bubble; drop it rather than let it drift.
-  window.addEventListener('scroll', hide, true);
+  // A scroll that moves the anchor would leave the bubble drifting, so drop it. Scrolls of a container
+  // that doesn't hold the anchor (the diff list under the fixed toolbar, say) leave it where it is.
+  window.addEventListener('scroll', (e) => {
+    const t = e.target;
+    if (current && t instanceof Element && !t.contains(current)) return;
+    hide();
+  }, true);
   window.addEventListener('resize', hide);
 }

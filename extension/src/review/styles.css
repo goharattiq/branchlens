@@ -55,8 +55,13 @@ kbd {
 .icon { flex: none; display: inline-block; vertical-align: text-bottom; }
 .muted { color: var(--fgColor-muted); }
 
-.page { display: flex; flex-direction: column; min-height: 100vh; }
-.main { flex: 1; min-width: 0; }
+/*
+ * The page is exactly the window's height: the header stays put and only what is under it scrolls,
+ * so the scrollbar belongs to the tab body rather than running past the header. The Files tab goes
+ * one step further and scrolls just its diff list (see .files-scroll).
+ */
+.page { display: flex; flex-direction: column; height: 100vh; }
+.main { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 
 /* ---------- Buttons and inputs ---------- */
 
@@ -457,23 +462,27 @@ h1.blankslate-title { font-size: 24px; }
 /* ---------- Files tab ---------- */
 
 .tab-body { padding: 16px; }
-.tab-body:has(.files-tab), .tab-body:has(.files-skeleton), .tab-body:has(.commit-view) { padding: 0; }
+.tab-body:has(.files-tab), .tab-body:has(.files-skeleton), .tab-body:has(.commit-view) { height: 100%; padding: 0; }
 .files-tab, .files-skeleton {
   display: grid;
   grid-template-columns: var(--sidebar-w, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   align-items: start;
+  height: 100%;
 }
+/* A commit view: the banner on top, the files tab filling what is left. */
+.commit-view { display: flex; flex-direction: column; height: 100%; }
+.commit-view > .files-tab, .commit-view > .files-skeleton { flex: 1; min-height: 0; height: auto; }
 /*
  * A self-contained panel rather than a column with a divider: the divider used to be drawn by the
  * cards column, so with a short file list a hairline ran the whole height of the page.
  */
 .files-sidebar {
-  position: sticky;
-  top: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 100vh;
+  /* Hugs a short list; a long one scrolls inside the panel (the cards column scrolls on its own). */
+  max-height: calc(100% - 24px);
   margin: 12px 0 12px 12px;
   padding: 10px 6px 10px 10px;
   background: var(--bgColor-muted);
@@ -660,8 +669,18 @@ h1.blankslate-title { font-size: 24px; }
 .file-menu-actions { display: flex; gap: 8px; }
 .file-menu-error { margin: 0; color: var(--fgColor-danger); font-size: var(--text-small); }
 
-.files-cards { --cards-pad: 16px; align-self: stretch; min-width: 0; padding: var(--cards-pad); }
-.files-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+/* The toolbar stays on top; only .files-scroll under it scrolls, so its scrollbar is the diff list's. */
+.files-cards { --cards-pad: 12px; display: flex; flex-direction: column; align-self: stretch; min-width: 0; min-height: 0; height: 100%; }
+.files-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.files-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* The gap under the toolbar sits outside the scroller, so cards slide under a clean edge. */
+  margin-top: 12px;
+  padding: 2px var(--cards-pad) 16px;
+}
+.files-skeleton .files-cards { padding: 12px var(--cards-pad); overflow: hidden; }
 .shortcut-hint {
   padding: 4px 6px;
   font: var(--text-small)/1 var(--fontStack-system);
@@ -1057,10 +1076,9 @@ h1.blankslate-title { font-size: 24px; }
    Design refresh: sticky chrome, icon toolbars, popovers, word marks, notes.
    ===================================================================================== */
 
-/* Header: wordmark, quieter chrome, stays put while the diff scrolls under it. */
+/* Header: wordmark, quieter chrome. It sits above .main, which does the scrolling (see .page). */
 .header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 30;
   background: var(--header-bgColor);
   backdrop-filter: saturate(180%) blur(12px);
@@ -1132,33 +1150,32 @@ h1.blankslate-title { font-size: 24px; }
   box-shadow: 0 0 0 2px var(--bgColor-default);
 }
 
-/* Files toolbar: sticky under the header, groups of icon controls. */
-.files-cards { --files-toolbar-h: 52px; padding-top: 0; }
+/*
+ * Files toolbar: a panel that matches the file tree beside it — same top edge, border, radius and
+ * fill — so the two read as a pair instead of a full-bleed bar running into the tree's corner.
+ */
 .files-toolbar {
-  position: sticky;
-  top: var(--header-h, 0px);
+  flex: none;
   z-index: 20;
-  height: var(--files-toolbar-h);
-  margin: 0 calc(-1 * var(--cards-pad)) 12px;
-  padding: 0 var(--cards-pad);
+  height: 46px;
+  margin: 12px var(--cards-pad) 0;
+  padding: 0 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  background: var(--header-bgColor);
-  backdrop-filter: saturate(180%) blur(12px);
-  border-bottom: 1px solid var(--borderColor-muted);
+  background: var(--bgColor-muted);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--radius-large);
 }
 .files-toolbar::-webkit-scrollbar { display: none; }
 .toolbar-group { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; }
 .toolbar-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--borderColor-default); }
 .diff-toolbar-button { width: 30px; padding: 0; justify-content: center; }
-.diff-card-header { top: calc(var(--header-h, 0px) + var(--files-toolbar-h)); }
-.diff-card { scroll-margin-top: calc(var(--header-h, 0px) + var(--files-toolbar-h) + 8px); background: var(--bgColor-default); }
+.diff-card { scroll-margin-top: 2px; background: var(--bgColor-default); }
 .diff-card:hover { box-shadow: 0 1px 3px #1f23280f; }
 .diff-card.is-active:hover { box-shadow: 0 0 0 1px var(--borderColor-accent-emphasis); }
 
 /* Tree hidden: the cards take the full width. */
 .files-tab.is-tree-hidden { grid-template-columns: minmax(0, 1fr); }
-.files-sidebar { top: calc(var(--header-h, 0px) + 12px); max-height: calc(100vh - var(--header-h, 0px) - 24px); }
 .files-filter-row { display: flex; align-items: center; gap: 4px; }
 .files-filter-row .files-filter-wrap { flex: 1; }
 
@@ -1564,6 +1581,24 @@ mark.diff-flag {
 
 .an-facts { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
 .an-fact { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--fgColor-muted); }
+.an-skip-none { font-size: 13px; }
+.an-skip-stats { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; color: var(--fgColor-muted); }
+.an-skip-stat { display: inline-flex; align-items: baseline; gap: 4px; }
+.an-skip-stat strong { font: 600 16px/1.2 var(--fontStack-system); font-variant-numeric: tabular-nums; color: var(--fgColor-default); }
+.an-skip-stat .an-row-n { margin-left: 2px; font-size: var(--text-small); }
+.an-share { height: 8px; background: var(--bgColor-accent-muted); border-radius: var(--radius-full); overflow: hidden; }
+.an-share-skipped { display: block; height: 100%; min-width: 2px; background: var(--fgColor-muted); border-radius: var(--radius-full); }
+.an-rule { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 6px; font-size: 11px; }
+.an-rule-level {
+  flex: none;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--fgColor-muted);
+  border: 1px solid var(--borderColor-default);
+  border-radius: var(--radius-full);
+}
+.an-skip-rules .an-row { grid-template-columns: minmax(140px, 1.4fr) minmax(60px, 1fr) auto; }
 .an-fact strong { font-variant-numeric: tabular-nums; color: var(--fgColor-default); }
 .an-fact.is-ok strong { color: var(--fgColor-success); }
 .an-authors { font-size: var(--text-small); color: var(--fgColor-muted); }
@@ -1581,9 +1616,9 @@ mark.diff-flag {
 
 /* One column: the file list sits above the diffs, scrolling inside its own panel. */
 @media (max-width: 860px) {
-  .files-tab, .files-skeleton { grid-template-columns: minmax(0, 1fr); }
+  .files-tab, .files-skeleton { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .files-tab.is-tree-hidden { grid-template-rows: minmax(0, 1fr); }
   .files-sidebar {
-    position: static;
     max-height: min(42vh, 360px);
     margin: 12px 12px 0;
   }

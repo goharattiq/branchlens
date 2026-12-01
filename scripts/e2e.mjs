@@ -477,7 +477,8 @@ try {
     await reload();
     expectEq(JSON.stringify(await state()), JSON.stringify({ attr: 'dark', bg: DARK }), 'dark after reload');
     expectEq((await page.evaluate(async () => (await chrome.storage.local.get('prefs')).prefs)).diffMode, 'unified', 'diff layout preference kept');
-    await page.goto(REVIEW.replace('review.html', 'options.html'));
+    // Settings cards start closed; the hash opens Appearance.
+    await page.goto(REVIEW.replace('review.html', 'options.html#appearance'));
     await page.getByRole('radio', { name: 'Dark', exact: true }).waitFor();
     expectEq((await state()).bg, DARK, 'options page follows');
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -499,6 +500,11 @@ try {
     await page.waitForFunction(() => document.querySelector('.picker-button[aria-label^="Compare:"]')?.getAttribute('aria-label') === 'Compare: feature');
     await page.waitForFunction((n) => document.querySelectorAll('.diff-card').length === n, SHOWCASE_FILES);
   };
+  // The review page scrolls inside .main, and the Files tab inside its diff list, not the window.
+  const scrollToTop = () => page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelectorAll('.main, .files-scroll').forEach((el) => el.scrollTo(0, 0));
+  });
   const inViewport = (box) => box && box.y >= 0 && box.x >= 0 && box.y + box.height <= 900 && box.x + box.width <= 1400;
   // Headless Chrome only lets a page read the clipboard once that permission is granted.
   try {
@@ -569,7 +575,7 @@ try {
     await page.waitForFunction((p) => !document.querySelector(`.tree-file[data-path="${p}"] .tree-icon`)?.classList.contains('icon-viewed'), last);
 
     // Show diff scrolls the card into view
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await scrollToTop();
     await row.hover();
     await button.click();
     await menu.getByRole('menuitem', { name: 'Show diff' }).click();
@@ -613,7 +619,7 @@ try {
     await summary.getByRole('button', { name: 'Hide clean files' }).click();
     await page.waitForFunction(() => document.querySelectorAll('.diff-card').length === 4);
     // n jumps between findings
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await scrollToTop();
     await page.locator('body').click({ position: { x: 700, y: 5 } });
     await page.keyboard.press('n');
     await page.waitForFunction(() => document.querySelector('.diff-finding.is-flash, .is-flash.diff-finding'));
@@ -721,7 +727,7 @@ try {
   });
 
   await check('23. n / p jump between change blocks across files', async () => {
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await scrollToTop();
     await page.locator('body').click({ position: { x: 700, y: 5 } });
     const flashed = () => page.evaluate(() => {
       const all = [...document.querySelectorAll('[data-change-start]')];
@@ -777,30 +783,34 @@ try {
   });
 
   await check('25. tooltips appear on hover and on keyboard focus', async () => {
+    // One shared bubble on <body> (ui/tooltipLayer.ts), filled from the control's data-tooltip.
     const fetchBtn = page.getByRole('button', { name: 'Fetch' });
-    const bubble = () => fetchBtn.evaluate((el) => {
-      const s = getComputedStyle(el, '::after');
-      return { content: s.content, opacity: s.opacity };
+    const bubble = () => page.evaluate(() => {
+      const b = document.querySelector('.tip-bubble');
+      return { text: b?.textContent ?? null, shown: !!b?.classList.contains('is-shown') };
     });
     await fetchBtn.hover();
     await page.waitForTimeout(700);
-    const shown = await bubble();
-    expectEq(shown, { content: '"Fetch from remotes (git fetch --prune)"', opacity: '1' }, 'tooltip on hover');
+    expectEq(await bubble(), { text: 'Fetch from remotes (git fetch --prune)', shown: true }, 'tooltip on hover');
+    const box = await page.locator('.tip-bubble').boundingBox();
+    expect(inViewport(box), `tooltip off screen: ${JSON.stringify(box)}`);
     await page.mouse.move(700, 600);
     await page.waitForTimeout(300);
-    expectEq((await bubble()).opacity, '0', 'tooltip hidden after the pointer leaves');
+    expectEq((await bubble()).shown, false, 'tooltip hidden after the pointer leaves');
     // Clicking leaves focus on the button; that must not keep its bubble up.
     const wrapBtn = page.getByRole('button', { name: 'Wrap lines' });
     await wrapBtn.click();
     await page.mouse.move(700, 600);
     await page.waitForTimeout(300);
-    expectEq(await wrapBtn.evaluate((el) => getComputedStyle(el, '::after').opacity), '0', 'tooltip after a click');
+    expectEq((await bubble()).shown, false, 'tooltip after a click');
     await wrapBtn.click();
     // Keyboard focus does show it.
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await page.waitForTimeout(700);
-    expectEq(await wrapBtn.evaluate((el) => getComputedStyle(el, '::after').opacity), '1', 'tooltip on keyboard focus');
+    const focused = await bubble();
+    expectEq(focused.shown, true, 'tooltip on keyboard focus');
+    expectEq(focused.text, await wrapBtn.getAttribute('data-tooltip'), 'keyboard tooltip text');
     const missing = await page.evaluate(() => [...document.querySelectorAll('button')]
       .filter((b) => !b.closest('.popover, .picker-menu, .tree-row, .file-menu-form, .note-editor, .blankslate, .shortcut-dialog'))
       .filter((b) => !(b.dataset.tooltip || b.closest('[data-tooltip]')) && !b.textContent.trim())
@@ -809,18 +819,18 @@ try {
   });
 
   await check('26. editor setting picks the URL scheme; Off removes the links', async () => {
-    await page.goto(REVIEW.replace('review.html', 'options.html'));
+    await page.goto(REVIEW.replace('review.html', 'options.html#editor'));
     await page.getByRole('radio', { name: 'Cursor' }).click();
     await page.waitForFunction(async () => (await chrome.storage.local.get('prefs')).prefs?.editor === 'cursor');
     await openShowcase();
     const link = card('src/words.js').getByRole('link', { name: /^Open src\/words\.js in Cursor/ });
     expect((await link.getAttribute('href')).startsWith('cursor://file/'), 'cursor link');
-    await page.goto(REVIEW.replace('review.html', 'options.html'));
+    await page.goto(REVIEW.replace('review.html', 'options.html#editor'));
     await page.getByRole('radio', { name: 'Off' }).click();
     await page.waitForFunction(async () => (await chrome.storage.local.get('prefs')).prefs?.editor === 'none');
     await openShowcase();
     expectEq(await page.locator('.diff-card a[href*="://file/"]').count(), 0, 'links when off');
-    await page.goto(REVIEW.replace('review.html', 'options.html'));
+    await page.goto(REVIEW.replace('review.html', 'options.html#editor'));
     await page.getByRole('radio', { name: 'VS Code' }).click();
     await page.waitForFunction(async () => (await chrome.storage.local.get('prefs')).prefs?.editor === 'vscode');
   });
@@ -900,7 +910,8 @@ try {
       throw new Error(`nav highlights ${await page.locator('.settings-nav-link[aria-current="true"]').textContent()} after clicking Data`);
     }
     expect(inViewport(await page.locator('#data').boundingBox().then((b) => ({ ...b, height: 10 }))), 'Data section not scrolled into view');
-    // Code size reaches the review page.
+    // Code size reaches the review page. It lives in Appearance, which a nav click opens.
+    await nav.getByRole('link', { name: 'Appearance' }).click();
     await page.getByRole('radio', { name: '14px' }).click();
     await page.waitForFunction(async () => (await chrome.storage.local.get('prefs')).prefs?.codeSize === 14);
     // Export, then import the same file.
@@ -997,7 +1008,7 @@ try {
     // README screenshots, in the dark and the light theme. Waits let the 150ms transitions settle.
     mkdirSync(SHOTS_DIR, { recursive: true });
     const shot = async (name) => {
-      await page.evaluate(() => window.scrollTo(0, 0));
+      await scrollToTop();
       await page.mouse.move(1, 799); // off every control, so no tooltip is in the picture
       await page.waitForTimeout(400);
       await page.screenshot({ path: join(SHOTS_DIR, `${name}.png`) });

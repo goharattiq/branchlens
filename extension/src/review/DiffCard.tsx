@@ -63,9 +63,11 @@ export function DiffCard(p: DiffCardProps) {
   useEffect(() => {
     const node = el.current;
     if (nearViewport || !node) return;
+    // The diff list scrolls on its own; observed against the window, its overflow clip would cut
+    // the look-ahead margin off and cards would only start loading once they were on screen.
     const io = new IntersectionObserver(
       (entries) => { if (entries.some((e) => e.isIntersecting)) { setNearViewport(true); io.disconnect(); } },
-      { rootMargin: LOAD_MARGIN },
+      { root: node.closest('.files-scroll'), rootMargin: LOAD_MARGIN },
     );
     io.observe(node);
     return () => io.disconnect();

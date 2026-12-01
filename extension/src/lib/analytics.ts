@@ -10,6 +10,7 @@
  * thumb, so the bands below are advice, not a verdict. See docs/feature-research.md.
  */
 import type { Commit, CompareSummary, FileChange, FileStatus } from '../../../shared/types';
+import { matchSkip, type EffectiveRule } from './rules';
 import { dayKey } from './time';
 
 /** How much of a change a reviewer is being asked to read. */
@@ -230,6 +231,47 @@ export function analyze(summary: CompareSummary): BranchAnalytics {
       .sort((a, b) => (b.additions + b.deletions) - (a.additions + a.deletions) || (a.key < b.key ? -1 : 1)),
     commits,
     signals,
+  };
+}
+
+/** One skip rule and what it set aside. */
+export interface SkipRuleSlice extends Slice<string> {
+  level: EffectiveRule['level'];
+}
+
+/** What the Skip rules take out of the review: files collapsed and left out of Viewed progress. */
+export interface SkippedStats extends Churn {
+  /** Added + deleted lines in skipped files, binary files aside. */
+  churn: number;
+  /** Skipped lines as a share (0–1) of every changed line in the comparison. */
+  share: number;
+  /** Files and lines still to read once the skipped files are set aside. */
+  left: { files: number; churn: number };
+  /** Per rule, biggest first. Each file counts once, under the first rule it matches, so rows add up. */
+  byRule: SkipRuleSlice[];
+}
+
+export function skippedByRules(files: FileChange[], rules: EffectiveRule[]): SkippedStats {
+  const total = empty();
+  const byRule = new Map<string, SkipRuleSlice>();
+  let allChurn = 0;
+  for (const f of files) {
+    allChurn += churnOf(f);
+    const rule = matchSkip(f, rules);
+    if (!rule) continue;
+    add(total, f);
+    const id = `${rule.level}\0${rule.pattern}`;
+    const slot = byRule.get(id) ?? { key: rule.pattern, level: rule.level, ...empty() };
+    add(slot, f);
+    byRule.set(id, slot);
+  }
+  const churn = total.additions + total.deletions;
+  return {
+    ...total,
+    churn,
+    share: allChurn === 0 ? 0 : churn / allChurn,
+    left: { files: files.length - total.files, churn: allChurn - churn },
+    byRule: [...byRule.values()].sort((a, b) => (b.additions + b.deletions) - (a.additions + a.deletions) || b.files - a.files),
   };
 }
 

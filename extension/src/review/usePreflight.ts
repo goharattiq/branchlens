@@ -113,5 +113,7 @@ export function usePreflight(opts: {
     return { scanned, total };
   }, [results]);
 
-  return { results, checks, ...counts, done: counts.scanned === counts.total };
+  // Until the scan effect has queued every file, an empty map would read as "nothing left to scan".
+  const started = results.size === files.length;
+  return { results, checks, ...counts, done: started && counts.scanned === counts.total };
 }

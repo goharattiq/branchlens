@@ -1,16 +1,20 @@
 import { useMemo } from 'react';
 import type { CompareSummary, FileStatus } from '../../../shared/types';
 import {
-  analyze, CATEGORY_LABEL, type BranchAnalytics, type FileCategory, type Slice,
+  analyze, CATEGORY_LABEL, skippedByRules, type BranchAnalytics, type FileCategory, type SkippedStats, type Slice,
 } from '../lib/analytics';
+import { useSkipRules } from '../lib/useSkipRules';
 import { relativeTime } from '../lib/time';
 import { Blankslate } from '../ui/Blankslate';
 import { CopyButton } from '../ui/CopyButton';
 import { Icon, type IconName } from '../ui/Icon';
 import { tip } from '../ui/Tooltip';
+import { openSettingsAt } from './openSettings';
 
 export interface AnalyticsTabProps {
   summary: CompareSummary;
+  /** Whose skip rules apply, for the "Skipped by rules" card. */
+  repoId: string;
   base: string;
   compare: string;
   /** Opens the Files tab, for the "review these" links. */
@@ -132,8 +136,10 @@ export function analyticsMarkdown(a: BranchAnalytics, base: string, compare: str
  * how the commits read. Everything is worked out from the summary already in memory, so the tab
  * opens instantly and never calls the helper.
  */
-export function AnalyticsTab({ summary, base, compare, onOpenFiles }: AnalyticsTabProps) {
+export function AnalyticsTab({ summary, repoId, base, compare, onOpenFiles }: AnalyticsTabProps) {
   const a = useMemo(() => analyze(summary), [summary]);
+  const { rules, ready: rulesReady } = useSkipRules(repoId);
+  const skipped = useMemo(() => skippedByRules(summary.files, rules), [summary.files, rules]);
 
   if (a.files === 0) {
     return <Blankslate illustration="caughtUp" title="Nothing to measure"><p>This comparison changes no files.</p></Blankslate>;
@@ -260,6 +266,8 @@ export function AnalyticsTab({ summary, base, compare, onOpenFiles }: AnalyticsT
         </Card>
       </div>
 
+      {rulesReady && <SkippedCard skipped={skipped} files={a.files} />}
+
       <Card title="Biggest files" icon="fileCode" aside={a.byFile.length > topFiles.length ? `top ${topFiles.length} of ${a.byFile.length}` : undefined}>
         <ul className="an-list an-files">
           {topFiles.map((f) => (
@@ -271,6 +279,61 @@ export function AnalyticsTab({ summary, base, compare, onOpenFiles }: AnalyticsT
         </ul>
       </Card>
     </div>
+  );
+}
+
+const percent = (share: number) => (share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`);
+
+/**
+ * What the Skip rules take out of the review: how many files and lines they collapse and leave out
+ * of Viewed progress, what is left to read, and which rule accounts for what.
+ */
+function SkippedCard({ skipped: s, files }: { skipped: SkippedStats; files: number }) {
+  const edit = (
+    <button type="button" className="link-button" onClick={() => openSettingsAt('skip')}>Edit skip rules</button>
+  );
+  if (s.files === 0) {
+    return (
+      <Card title="Skipped by rules" icon="skip" aside={edit}>
+        <p className="muted an-skip-none">No file in this comparison matches a skip rule — every change is up for review.</p>
+      </Card>
+    );
+  }
+  const max = Math.max(...s.byRule.map((r) => r.additions + r.deletions), 1);
+  return (
+    <Card title="Skipped by rules" icon="skip" aside={edit}>
+      <div className="an-skip-stats">
+        <span className="an-skip-stat">
+          <strong>{s.files}</strong> of {files} {files === 1 ? 'file' : 'files'}
+          <span className="an-row-n">skipped</span>
+        </span>
+        <span className="an-skip-stat">
+          <strong>{s.churn.toLocaleString()}</strong> {s.churn === 1 ? 'line' : 'lines'}
+          <span className="an-row-n">{percent(s.share)} of changed lines</span>
+        </span>
+        <span className="an-skip-stat">
+          <strong>{s.left.churn.toLocaleString()}</strong> {s.left.churn === 1 ? 'line' : 'lines'} in {s.left.files} {s.left.files === 1 ? 'file' : 'files'}
+          <span className="an-row-n">left to review</span>
+        </span>
+      </div>
+      <div className="an-share" role="img" aria-label={`${percent(s.share)} of changed lines are in skipped files`}>
+        <span className="an-share-skipped" style={{ width: `${s.share * 100}%` }} />
+      </div>
+      <ul className="an-list an-skip-rules">
+        {s.byRule.map((r) => (
+          <ChurnRow
+            key={`${r.level}:${r.key}`} slice={r} max={max} title={`${r.key} (${r.level} rule)`}
+            label={(
+              <>
+                <code className="an-rule">{r.key}</code>
+                <span className="an-rule-level">{r.level === 'repo' ? 'Repo' : 'Global'}</span>
+                <span className="an-row-n">{r.files}</span>
+              </>
+            )}
+          />
+        ))}
+      </ul>
+    </Card>
   );
 }
 

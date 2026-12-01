@@ -4,7 +4,8 @@ import { DIFF_MODES, type DiffMode } from '../lib/diffMode';
 import { editorLabel, editorUrl } from '../lib/editor';
 import { notesKey, useNotes, type Note } from '../lib/notes';
 import { usePrefs } from '../lib/prefs';
-import { effectiveRules, matchSkip } from '../lib/rules';
+import { matchSkip } from '../lib/rules';
+import { useSkipRules } from '../lib/useSkipRules';
 import { storage } from '../lib/storage';
 import { markViewed, progress, unmarkViewed, viewedKey, viewedStateFor, type ViewedState } from '../lib/viewed';
 import { DiffCard } from './DiffCard';
@@ -49,12 +50,11 @@ export function FilesTab(props: FilesTabProps) {
   const { files, from, to, repoId, base, compare, source, viewedBlobFor, onActiveFileChange, onProgress } = props;
   const [query, setQuery] = useState('');
   const [viewed, setViewed] = useState<Record<string, string>>({});
-  const [rulesGlobal, setRulesGlobal] = useState<string[] | null>(null);
-  const [rulesRepo, setRulesRepo] = useState<Record<string, string[]>>({});
+  const { rules, ready: rulesReady } = useSkipRules(repoId);
   const { prefs, ready: prefsReady, update: updatePrefs } = usePrefs();
   const mode = prefs.diffMode;
-  const [dataReady, setDataReady] = useState(false);
-  const ready = dataReady && prefsReady;
+  const [viewedReady, setViewedReady] = useState(false);
+  const ready = viewedReady && rulesReady && prefsReady;
   const { checkout } = useReviewEnv();
   // Line numbers in a commit view belong to that commit, not the branch tip, so notes stay on the branch view.
   const notesOn = !source && !viewedBlobFor;
@@ -76,24 +76,15 @@ export function FilesTab(props: FilesTabProps) {
 
   useEffect(() => {
     let alive = true;
-    void Promise.all([
-      storage.get('viewed'), storage.get('rulesGlobal'), storage.get('rulesRepo'),
-    ]).then(([v, g, r]) => {
+    void storage.get('viewed').then((v) => {
       if (!alive) return;
       setViewed(v);
-      setRulesGlobal(g);
-      setRulesRepo(r);
-      setDataReady(true);
+      setViewedReady(true);
     });
-    const offs = [
-      storage.onChange('viewed', setViewed),
-      storage.onChange('rulesGlobal', setRulesGlobal),
-      storage.onChange('rulesRepo', setRulesRepo),
-    ];
-    return () => { alive = false; offs.forEach((off) => off()); };
+    const off = storage.onChange('viewed', setViewed);
+    return () => { alive = false; off(); };
   }, []);
 
-  const rules = useMemo(() => effectiveRules(rulesGlobal, rulesRepo[repoId]), [rulesGlobal, rulesRepo, repoId]);
   const skipRule = useCallback((f: FileChange) => matchSkip(f, rules), [rules]);
   const keyOf = useCallback((f: FileChange) => viewedKey(repoId, base, compare, f.path), [repoId, base, compare]);
   const blobOf = useCallback((f: FileChange) => (viewedBlobFor ? viewedBlobFor(f) : f.newBlob), [viewedBlobFor]);
@@ -214,9 +205,11 @@ export function FilesTab(props: FilesTabProps) {
 
   /**
    * `n` / `p`: scroll to the next / previous block of changed lines. Rows mark the start of each
-   * block (data-change-start); "next" is the first one below the reading line under the toolbar.
+   * block (data-change-start); "next" is the first one below the reading line at the top of the list.
    */
-  const toolbar = useRef<HTMLDivElement>(null);
+  /** The diff list, which scrolls on its own under the toolbar. */
+  const scroller = useRef<HTMLDivElement>(null);
+  const listTop = () => scroller.current?.getBoundingClientRect().top ?? 0;
   /** The block `n`/`p` last landed on; the next press steps from it while it is still on screen. */
   const lastJump = useRef<HTMLElement | null>(null);
   const jumpChange = (dir: 1 | -1) => {
@@ -224,11 +217,11 @@ export function FilesTab(props: FilesTabProps) {
     const last = lastJump.current;
     const lastTop = last?.isConnected ? last.getBoundingClientRect().top : NaN;
     let at: number;
-    if (last && lastTop >= 0 && lastTop <= window.innerHeight && starts.includes(last)) {
+    if (last && lastTop >= listTop() && lastTop <= window.innerHeight && starts.includes(last)) {
       at = starts.indexOf(last) + dir;
     } else {
-      // Scrolled away since: start from the reading line just under the sticky toolbar.
-      const line = (toolbar.current?.getBoundingClientRect().bottom ?? 0) + 8;
+      // Scrolled away since: start from the reading line just under the top of the list.
+      const line = listTop() + 8;
       const tops = starts.map((el) => el.getBoundingClientRect().top);
       at = dir === 1 ? tops.findIndex((t) => t > line + 2) : tops.reduce((acc, t, i) => (t < line - 2 ? i : acc), -1);
     }
@@ -289,11 +282,12 @@ export function FilesTab(props: FilesTabProps) {
     else cards.current.delete(path);
   };
 
-  /** The last file navigated to, else the topmost card at or below the viewport top, else the first. */
+  /** The last file navigated to, else the topmost card at or below the top of the list, else the first. */
   const currentFile = (): FileChange | undefined => {
     const navigated = visible.find((f) => f.path === active);
     if (navigated) return navigated;
-    return visible.find((f) => (cards.current.get(f.path)?.getBoundingClientRect().top ?? -1) >= 0) ?? visible[0];
+    const top = listTop();
+    return visible.find((f) => (cards.current.get(f.path)?.getBoundingClientRect().top ?? -Infinity) >= top) ?? visible[0];
   };
   const step = (delta: 1 | -1) => {
     // From no (visible) active file, both directions start at the first file.
@@ -403,7 +397,7 @@ export function FilesTab(props: FilesTabProps) {
         </aside>
       )}
       <div className="files-cards">
-        <div className="files-toolbar" ref={toolbar}>
+        <div className="files-toolbar">
           <div className="toolbar-group">
             {toggle(prefs.showTree, 'File tree', prefs.showTree ? 'Hide file tree (t)' : 'Show file tree (t)', 'sidebar',
               () => updatePrefs({ showTree: !prefs.showTree }))}
@@ -443,46 +437,48 @@ export function FilesTab(props: FilesTabProps) {
             ><Icon name="keyboard" /></button>
           </div>
         </div>
-        {preflightOn && (
-          <PreflightSummary
-            pf={pf} filter={checkFilter} onFilter={setCheckFilter}
-            hiddenClean={hiddenClean} showClean={showClean} onShowClean={setShowClean}
-          />
-        )}
-        {visible.length === 0 && !preflightOn && (
-          prefs.hideViewed && hiddenViewed > 0 ? (
-            <Blankslate
-              illustration="caughtUp" title="Every file is viewed"
-              action={<button type="button" className="button" onClick={() => updatePrefs({ hideViewed: false })}><Icon name="eye" />Show viewed files</button>}
-            >
-              <p>{hiddenViewed} viewed {hiddenViewed === 1 ? 'file is' : 'files are'} hidden.</p>
-            </Blankslate>
-          ) : (
-            <Blankslate illustration={query.trim() ? 'search' : 'caughtUp'}>
-              {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
-            </Blankslate>
-          )
-        )}
-        {visible.map((f) => (
-          <DiffCard
-            key={f.path}
-            file={f} from={from} to={to} repoId={repoId} mode={mode} source={source}
-            skippedBy={skipRule(f)?.pattern ?? null}
-            viewedState={viewedOf(f)}
-            hideViewed={blobOf(f) === null}
-            onToggleViewed={() => toggleViewed(f)}
-            expanded={isExpanded(f)}
-            onToggleExpanded={() => toggleExpanded(f)}
-            saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
-            registerRef={register(f.path)}
-            active={active === f.path}
-            ignoreWhitespace={prefs.ignoreWhitespace}
-            wrap={prefs.wrap}
-            notes={notesFor(f)}
-            findings={preflightOn ? findingsOf(f) : undefined}
-            editorHref={f.status === 'D' ? null : hrefFor(f)} editorName={editorName}
-          />
-        ))}
+        <div className="files-scroll" ref={scroller}>
+          {preflightOn && (
+            <PreflightSummary
+              pf={pf} filter={checkFilter} onFilter={setCheckFilter}
+              hiddenClean={hiddenClean} showClean={showClean} onShowClean={setShowClean}
+            />
+          )}
+          {visible.length === 0 && !preflightOn && (
+            prefs.hideViewed && hiddenViewed > 0 ? (
+              <Blankslate
+                illustration="caughtUp" title="Every file is viewed"
+                action={<button type="button" className="button" onClick={() => updatePrefs({ hideViewed: false })}><Icon name="eye" />Show viewed files</button>}
+              >
+                <p>{hiddenViewed} viewed {hiddenViewed === 1 ? 'file is' : 'files are'} hidden.</p>
+              </Blankslate>
+            ) : (
+              <Blankslate illustration={query.trim() ? 'search' : 'caughtUp'}>
+                {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
+              </Blankslate>
+            )
+          )}
+          {visible.map((f) => (
+            <DiffCard
+              key={f.path}
+              file={f} from={from} to={to} repoId={repoId} mode={mode} source={source}
+              skippedBy={skipRule(f)?.pattern ?? null}
+              viewedState={viewedOf(f)}
+              hideViewed={blobOf(f) === null}
+              onToggleViewed={() => toggleViewed(f)}
+              expanded={isExpanded(f)}
+              onToggleExpanded={() => toggleExpanded(f)}
+              saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
+              registerRef={register(f.path)}
+              active={active === f.path}
+              ignoreWhitespace={prefs.ignoreWhitespace}
+              wrap={prefs.wrap}
+              notes={notesFor(f)}
+              findings={preflightOn ? findingsOf(f) : undefined}
+              editorHref={f.status === 'D' ? null : hrefFor(f)} editorName={editorName}
+            />
+          ))}
+        </div>
       </div>
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
