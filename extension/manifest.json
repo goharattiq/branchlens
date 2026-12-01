@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "BranchLens",
+  "name": "BranchLens: Local Git Branch Diff & PR Review",
+  "short_name": "BranchLens",
   "version": "1.0.0",
-  "description": "Review your local git branch like a GitHub PR before you push. Needs the free BranchLens helper (macOS).",
+  "description": "Review local git branch diffs like a GitHub pull request before you push: commits, split diffs, pre-push checks. Needs macOS helper.",
   "homepage_url": "https://github.com/goharattiq/branchlens",
   "icons": {
     "16": "icons/icon-16.png",

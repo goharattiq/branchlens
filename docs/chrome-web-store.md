@@ -59,17 +59,23 @@ Anyone who installed the helper before this change must re-run `./install/instal
 
 ## 3. Store listing tab (you, copy from here)
 
-**Name:** BranchLens
+**Name (from the manifest, ≤75 characters):** BranchLens: Local Git Branch Diff & PR Review
 
-**Summary (≤132 characters):**
-Review your local git branch like a GitHub PR before you push. Needs the free BranchLens helper (macOS).
+**Summary (from the manifest, ≤132 characters):**
+Review local git branch diffs like a GitHub pull request before you push: commits, split diffs, pre-push checks. Needs macOS helper.
+
+The name and summary ship inside the package, so they change on the store only with a new version. Store search
+weighs the name and summary most, then the description: keep the main phrases (git diff, local branch, code review,
+pull request) in plain sentences near the top, and don't add keyword lists, which the store's spam policy rejects.
 
 **Category:** Developer Tools  **Language:** English
 
 **Description:**
 
 ```text
-BranchLens gives your local git branch a GitHub-style pull-request page, so you can review your own work before you push or open the PR. Diffs are three-dot (base...compare) with rename detection, so they match what GitHub will show.
+BranchLens is a git diff viewer for code review of your own local branch. It gives the branch a GitHub-style pull request page, so you can self-review every commit and file before you push or open the PR.
+
+Compare any two branches (base...compare, three-dot, with rename detection) and the diff matches what GitHub will show on the pull request.
 
 REVIEW LIKE A REVIEWER
 • Files changed: file tree, path filter, unified or split diffs, word-level and syntax highlighting, expandable context.
