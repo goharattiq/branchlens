@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { HostInfo } from '../../../shared/types';
 import { hostClient } from '../lib/hostClient';
 import { Icon, Logo, type IconName } from '../ui/Icon';
-import { revealSection } from './controls';
+import { SectionsContext, type SectionsState } from './controls';
 import { DataSection } from './DataSection';
 import { PreflightSection } from './PreflightSection';
 import { AppearanceSection, EditorSection, GitHubSection, openTab, ReviewDefaultsSection, ShortcutsSection } from './PreferenceSections';
@@ -23,6 +23,9 @@ const NAV: ReadonlyArray<{ id: string; label: string; icon: IconName; group: str
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: 'keyboard', group: 'General' },
   { id: 'data', label: 'Data', icon: 'download', group: 'General' },
 ];
+
+/** The cards you set up first; every other card starts closed. */
+const OPEN_BY_DEFAULT: readonly string[] = ['projects', 'skip'];
 
 type HelperState = { kind: 'checking' } | { kind: 'ok'; info: HostInfo } | { kind: 'down'; message: string };
 
@@ -104,10 +107,18 @@ function useActiveSection(): string {
 export function Options() {
   const { repos, scanning, scanError, rescan } = useRepos();
   const active = useActiveSection();
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set(OPEN_BY_DEFAULT));
+  const setOpen = useCallback((id: string, open: boolean) => setOpenIds((cur) => {
+    if (cur.has(id) === open) return cur;
+    const next = new Set(cur);
+    if (open) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const sections = useMemo<SectionsState>(() => ({ isOpen: (id) => openIds.has(id), setOpen }), [openIds, setOpen]);
 
   /** A link such as options.html#preflight opens that card and lands on it. */
   const goTo = (id: string) => {
-    revealSection(id);
+    setOpen(id, true);
     requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView?.({ block: 'start' }));
   };
 
@@ -121,10 +132,13 @@ export function Options() {
     return () => window.removeEventListener('hashchange', open);
   }, []);
 
-  const setAll = (open: boolean) => NAV.forEach((n) => revealSection(n.id, open));
+  // One control that says what it will do: open the rest while any card is closed, else close them all.
+  const anyClosed = NAV.some((n) => !openIds.has(n.id));
+  const setAll = (open: boolean) => setOpenIds(open ? new Set(NAV.map((n) => n.id)) : new Set());
 
   let group = '';
   return (
+    <SectionsContext.Provider value={sections}>
     <div className="settings">
       <header className="settings-topbar">
         <span className="settings-brand"><Logo size={26} /><span className="settings-wordmark">BranchLens</span></span>
@@ -132,11 +146,8 @@ export function Options() {
         <h1>Settings</h1>
         <span className="header-spacer" />
         <HelperStatus />
-        <button type="button" className="button" onClick={() => setAll(true)}>
-          <Icon name="expandAll" />Expand all
-        </button>
-        <button type="button" className="button" onClick={() => setAll(false)}>
-          <Icon name="collapseAll" />Collapse all
+        <button type="button" className="button" onClick={() => setAll(anyClosed)}>
+          <Icon name={anyClosed ? 'expandAll' : 'collapseAll'} />{anyClosed ? 'Expand all' : 'Collapse all'}
         </button>
         <button type="button" className="button" onClick={() => openTab('review.html')}>
           <Icon name="fileCode" />Open review
@@ -181,5 +192,6 @@ export function Options() {
         </main>
       </div>
     </div>
+    </SectionsContext.Provider>
   );
 }

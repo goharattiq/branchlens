@@ -1,13 +1,22 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../ui/Icon';
+
+/** Which cards are open, owned by the Options page so one control can open or close them all. */
+export interface SectionsState {
+  isOpen(id: string): boolean;
+  setOpen(id: string, open: boolean): void;
+}
+
+export const SectionsContext = createContext<SectionsState | null>(null);
 
 /**
  * One settings card: an anchor for the side navigation, a heading that opens and closes the card,
  * an optional lead, and the body.
  *
  * Most cards start closed so the page reads as a short menu of what can be changed rather than a
- * long scroll; the few that nothing works without (see OPEN_BY_DEFAULT in Options) start open.
- * Navigating to a card — a side-nav click, a `#hash` link, or Expand all — opens it.
+ * long scroll; the few you set up first (see OPEN_BY_DEFAULT in Options) start open. Navigating to a
+ * card — a side-nav click, a `#hash` link, or Expand all — opens it. Outside the Options page (no
+ * SectionsContext) a card keeps its own state, starting from `defaultOpen`.
  */
 export function Section({ id, icon, title, description, children, aside, defaultOpen = false }: {
   id: string;
@@ -19,15 +28,10 @@ export function Section({ id, icon, title, description, children, aside, default
   children: ReactNode;
   defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-  // Opened from outside: a nav link, a hash in the URL, or Expand all / Collapse all.
-  useEffect(() => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const onReveal = (e: Event) => setOpen((e as CustomEvent<boolean>).detail);
-    el.addEventListener(SECTION_EVENT, onReveal);
-    return () => el.removeEventListener(SECTION_EVENT, onReveal);
-  }, [id]);
+  const shared = useContext(SectionsContext);
+  const [own, setOwn] = useState(defaultOpen);
+  const open = shared ? shared.isOpen(id) : own;
+  const toggle = () => (shared ? shared.setOpen(id, !open) : setOwn(!open));
 
   return (
     <section className={`options-section${open ? ' is-open' : ''}`} id={id} aria-labelledby={`${id}-title`}>
@@ -35,7 +39,7 @@ export function Section({ id, icon, title, description, children, aside, default
         <button
           type="button" className="options-section-toggle" id={`${id}-title`}
           aria-expanded={open} aria-controls={`${id}-body`}
-          onClick={() => setOpen((o) => !o)}
+          onClick={toggle}
         >
           <Icon name={icon} className="options-section-icon" />
           <h2>{title}</h2>
@@ -47,14 +51,6 @@ export function Section({ id, icon, title, description, children, aside, default
       {open && <div className="options-section-body" id={`${id}-body`}>{children}</div>}
     </section>
   );
-}
-
-/** Opening and closing a card from outside it (see Section). */
-const SECTION_EVENT = 'branchlens:section';
-
-/** Opens or closes the card with this id, if it is on the page. */
-export function revealSection(id: string, open = true): void {
-  document.getElementById(id)?.dispatchEvent(new CustomEvent(SECTION_EVENT, { detail: open }));
 }
 
 /** An on/off switch with its label and an optional hint underneath. */

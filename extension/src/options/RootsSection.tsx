@@ -59,7 +59,7 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
   const message = error ?? scanError;
   return (
     <Section
-      id="projects" icon="folder" title="Project folders" defaultOpen
+      id="projects" icon="folder" title="Project folders"
       description="Every git repo inside these folders is found automatically (up to 4 levels deep)."
     >
       {roots === null && <p className="muted">Loading…</p>}

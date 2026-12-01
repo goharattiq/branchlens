@@ -25,7 +25,7 @@ export function ReposSection({ repos, scanning }: { repos: Repo[]; scanning: boo
   const hiddenIds = hidden.value ?? [];
   return (
     <Section
-      id="repos" icon="repo" title="Repos" defaultOpen
+      id="repos" icon="repo" title="Repos"
       description="Untick a repo to hide it from the review page."
       aside={repos.length > 0 ? <span className="section-count">{repos.length}</span> : undefined}
     >

@@ -96,13 +96,13 @@ async function renderOptions() {
 const cardToggle = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 
 describe('Options: collapsing cards', () => {
-  it('opens only the cards nothing works without, and leaves the rest closed', async () => {
+  it('opens only Project folders and Skip rules, and leaves the rest closed', async () => {
     render(<Options />);
     await screen.findByText('/Users/me/projects');
     const open = (name: string) => cardToggle(name).getAttribute('aria-expanded');
     expect(open('Project folders')).toBe('true');
-    expect(open('Repos')).toBe('true');
-    expect(open('Skip rules')).toBe('false');
+    expect(open('Skip rules')).toBe('true');
+    expect(open('Repos')).toBe('false');
     expect(open('Appearance')).toBe('false');
     expect(open('Data')).toBe('false');
     expect(screen.queryByRole('heading', { name: 'Theme' })).toBeNull();
@@ -131,10 +131,17 @@ describe('Options: collapsing cards', () => {
     const user = userEvent.setup();
     render(<Options />);
     await screen.findByText('/Users/me/projects');
+    // One button that names what it will do: expand while any card is closed, else collapse.
+    expect(screen.queryByRole('button', { name: 'Collapse all' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(cardToggle('Data').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Expand all' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Collapse all' }));
     expect(cardToggle('Project folders').getAttribute('aria-expanded')).toBe('false');
+    expect(cardToggle('Skip rules').getAttribute('aria-expanded')).toBe('false');
+    // Opening one card back up still leaves others closed, so the button offers Expand all again.
+    await user.click(cardToggle('Data'));
+    expect(screen.getByRole('button', { name: 'Expand all' })).toBeTruthy();
   });
 });
 
@@ -228,9 +235,10 @@ describe('Options: Repos', () => {
     installChrome({ local: { repoCache: { repos: [alpha], scannedAt: 1 } } });
     setupHost({ discoverRepos: () => new Promise(() => {}) });
     render(<Options />);
-    expect(await within(section('Repos')).findByRole('checkbox', { name: /alpha/ })).toBeTruthy();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Skip rules' }));
-    expect(within(rulesSection()).getByRole('tab', { name: 'alpha' })).toBeTruthy();
+    // Skip rules starts open; Repos is opened from its heading.
+    expect(await within(rulesSection()).findByRole('tab', { name: 'alpha' })).toBeTruthy();
+    await userEvent.setup().click(cardToggle('Repos'));
+    expect(within(section('Repos')).getByRole('checkbox', { name: /alpha/ })).toBeTruthy();
   });
 
   it('reports a failed scan inline', async () => {
