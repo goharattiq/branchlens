@@ -1,15 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileChange } from '../../../shared/types';
+import { DIFF_MODES, type DiffMode } from '../lib/diffMode';
+import { editorLabel, editorUrl } from '../lib/editor';
+import { notesKey, useNotes, type Note } from '../lib/notes';
+import { usePrefs } from '../lib/prefs';
 import { effectiveRules, matchSkip } from '../lib/rules';
 import { storage } from '../lib/storage';
 import { markViewed, progress, unmarkViewed, viewedKey, viewedStateFor, type ViewedState } from '../lib/viewed';
 import { DiffCard } from './DiffCard';
 import { FileMenu } from './FileMenu';
-import { buildTree, FileTree, filterFiles, type TreeFileState } from './FileTree';
+import { buildNodes, dirPaths, FileTree, filterFiles, type TreeFileState } from './FileTree';
+import { TreeOptions } from './TreeOptions';
 import type { Progress } from './Header';
 import { Blankslate } from '../ui/Blankslate';
 import { Icon } from '../ui/Icon';
+import { tip } from '../ui/Tooltip';
 import { FilesSkeleton } from '../ui/Skeleton';
+import type { NotesHandlers } from './DiffRows';
+import { NotesPanel } from './NotesPanel';
+import { PreflightSummary } from './PreflightSummary';
+import { usePreflight } from './usePreflight';
+import { SEVERITY_ORDER, type Finding } from '../lib/preflight';
+import { useReviewEnv } from './ReviewEnv';
 import { ShortcutHelp } from './ShortcutHelp';
 import { useShortcuts } from './useShortcuts';
 
@@ -39,8 +51,14 @@ export function FilesTab(props: FilesTabProps) {
   const [viewed, setViewed] = useState<Record<string, string>>({});
   const [rulesGlobal, setRulesGlobal] = useState<string[] | null>(null);
   const [rulesRepo, setRulesRepo] = useState<Record<string, string[]>>({});
-  const [mode, setMode] = useState<'split' | 'unified'>('unified');
-  const [ready, setReady] = useState(false);
+  const { prefs, ready: prefsReady, update: updatePrefs } = usePrefs();
+  const mode = prefs.diffMode;
+  const [dataReady, setDataReady] = useState(false);
+  const ready = dataReady && prefsReady;
+  const { checkout } = useReviewEnv();
+  // Line numbers in a commit view belong to that commit, not the branch tip, so notes stay on the branch view.
+  const notesOn = !source && !viewedBlobFor;
+  const notesApi = useNotes(notesOn ? notesKey(repoId, base, compare) : null);
   /**
    * Manual header toggles only. Each remembers the file's derived state (viewed state + skip rule)
    * at the time; it stops applying as soon as that state changes, so the default takes over again.
@@ -49,6 +67,8 @@ export function FilesTab(props: FilesTabProps) {
   /** Files whose last Viewed write failed. */
   const [saveErrors, setSaveErrors] = useState<Record<string, true>>({});
   const [active, setActive] = useState<string | null>(null);
+  /** Collapsed directories / group headings in the sidebar, by node path. */
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [helpOpen, setHelpOpen] = useState(false);
   const cards = useRef(new Map<string, HTMLElement>());
   const filterInput = useRef<HTMLInputElement>(null);
@@ -57,20 +77,18 @@ export function FilesTab(props: FilesTabProps) {
   useEffect(() => {
     let alive = true;
     void Promise.all([
-      storage.get('viewed'), storage.get('rulesGlobal'), storage.get('rulesRepo'), storage.get('prefs'),
-    ]).then(([v, g, r, prefs]) => {
+      storage.get('viewed'), storage.get('rulesGlobal'), storage.get('rulesRepo'),
+    ]).then(([v, g, r]) => {
       if (!alive) return;
       setViewed(v);
       setRulesGlobal(g);
       setRulesRepo(r);
-      setMode(prefs.diffMode);
-      setReady(true);
+      setDataReady(true);
     });
     const offs = [
       storage.onChange('viewed', setViewed),
       storage.onChange('rulesGlobal', setRulesGlobal),
       storage.onChange('rulesRepo', setRulesRepo),
-      storage.onChange('prefs', (p) => setMode(p.diffMode)),
     ];
     return () => { alive = false; offs.forEach((off) => off()); };
   }, []);
@@ -97,8 +115,41 @@ export function FilesTab(props: FilesTabProps) {
     if (ready) onProgressRef.current?.({ viewed: prog.viewed, total: prog.total });
   }, [ready, prog.viewed, prog.total]);
 
-  const visible = useMemo(() => filterFiles(files, query), [files, query]);
-  const tree = useMemo(() => buildTree(visible), [visible]);
+  const matching = useMemo(() => filterFiles(files, query), [files, query]);
+  const listed = useMemo(
+    () => (prefs.hideViewed ? matching.filter((f) => viewedOf(f) !== 'viewed') : matching),
+    [matching, prefs.hideViewed, viewedOf],
+  );
+  const hiddenViewed = matching.length - listed.length;
+
+  // Pre-flight: scan the whole comparison, then list only the files with something to fix.
+  const preflightOn = mode === 'preflight';
+  const pf = usePreflight({
+    enabled: preflightOn, files, repoId, from, to, source,
+    ignoreWhitespace: prefs.ignoreWhitespace, isSkipped: (f) => skipRule(f) !== null,
+  });
+  const [checkFilter, setCheckFilter] = useState<string | null>(null);
+  const [showClean, setShowClean] = useState(false);
+  const findingsOf = useCallback((f: FileChange): Finding[] | undefined => {
+    const r = pf.results.get(f.path);
+    if (r?.kind !== 'done') return r ? [] : undefined;
+    return checkFilter ? r.findings.filter((x) => x.checkId === checkFilter) : r.findings;
+  }, [pf.results, checkFilter]);
+  const flagged = useMemo(() => {
+    if (!preflightOn) return [];
+    const worst = (f: FileChange) => Math.min(3, ...(findingsOf(f) ?? []).map((x) => SEVERITY_ORDER[x.severity]));
+    // Most severe first; Array.sort is stable, so ties keep the tree's order.
+    return listed.filter((f) => (findingsOf(f)?.length ?? 0) > 0).sort((a, b) => worst(a) - worst(b));
+  }, [preflightOn, listed, findingsOf]);
+  const visible = !preflightOn ? listed
+    : showClean ? [...flagged, ...listed.filter((f) => !flagged.includes(f))] : flagged;
+  const hiddenClean = preflightOn && !showClean && !checkFilter ? listed.length - flagged.length : 0;
+  const tree = useMemo(
+    () => buildNodes(visible, prefs.treeGroup, prefs.treeSort),
+    [visible, prefs.treeGroup, prefs.treeSort],
+  );
+  const allDirs = useMemo(() => dirPaths(tree), [tree]);
+  const anyOpen = allDirs.some((d) => !collapsed.has(d));
 
   const treeState = (f: FileChange): TreeFileState =>
     skipRule(f) ? 'skipped' : viewedOf(f) === 'viewed' ? 'viewed' : 'unreviewed';
@@ -121,6 +172,8 @@ export function FilesTab(props: FilesTabProps) {
   const isExpanded = (f: FileChange) => {
     const o = override[f.path];
     if (o && o.sig === sigOf(f)) return o.expanded;
+    // Pre-flight lists files because there is something to look at in them.
+    if (preflightOn) return true;
     return !(skipRule(f) !== null || viewedOf(f) === 'viewed');
   };
 
@@ -148,16 +201,78 @@ export function FilesTab(props: FilesTabProps) {
     });
   };
 
-  const chooseMode = (next: 'split' | 'unified') => {
-    setMode(next);
-    // Read-modify-write so other preferences are never clobbered; a failed write only loses persistence.
-    writes.current = writes.current.then(async () => {
-      try {
-        await storage.set('prefs', { ...(await storage.get('prefs')), diffMode: next });
-      } catch {
-        // The choice still applies for this page.
-      }
+  const chooseMode = (next: DiffMode) => updatePrefs({ diffMode: next });
+
+  /** Collapse or expand every listed file; like a header click, each choice lasts until the file's state moves on. */
+  const setAllExpanded = (expanded: boolean) =>
+    setOverride((o) => {
+      const next = { ...o };
+      for (const f of visible) next[f.path] = { expanded, sig: sigOf(f) };
+      return next;
     });
+  const anyExpanded = visible.some((f) => isExpanded(f));
+
+  /**
+   * `n` / `p`: scroll to the next / previous block of changed lines. Rows mark the start of each
+   * block (data-change-start); "next" is the first one below the reading line under the toolbar.
+   */
+  const toolbar = useRef<HTMLDivElement>(null);
+  /** The block `n`/`p` last landed on; the next press steps from it while it is still on screen. */
+  const lastJump = useRef<HTMLElement | null>(null);
+  const jumpChange = (dir: 1 | -1) => {
+    const starts = Array.from(document.querySelectorAll<HTMLElement>('.files-cards [data-change-start]'));
+    const last = lastJump.current;
+    const lastTop = last?.isConnected ? last.getBoundingClientRect().top : NaN;
+    let at: number;
+    if (last && lastTop >= 0 && lastTop <= window.innerHeight && starts.includes(last)) {
+      at = starts.indexOf(last) + dir;
+    } else {
+      // Scrolled away since: start from the reading line just under the sticky toolbar.
+      const line = (toolbar.current?.getBoundingClientRect().bottom ?? 0) + 8;
+      const tops = starts.map((el) => el.getBoundingClientRect().top);
+      at = dir === 1 ? tops.findIndex((t) => t > line + 2) : tops.reduce((acc, t, i) => (t < line - 2 ? i : acc), -1);
+    }
+    const target = starts[at];
+    if (target) {
+      lastJump.current?.classList.remove('is-flash');
+      lastJump.current = target;
+    }
+    if (!target) return;
+    const card = target.closest<HTMLElement>('.diff-card');
+    const path = card?.dataset.path;
+    if (path) { setActive(path); onActiveFileChange?.(path); }
+    target.scrollIntoView?.({ block: 'center' });
+    target.classList.remove('is-flash');
+    void target.offsetWidth; // restart the highlight animation
+    target.classList.add('is-flash');
+  };
+
+  const editorName = editorLabel(prefs.editor);
+  const hrefFor = (f: FileChange, line = 1) =>
+    (checkout ? editorUrl(prefs.editor, checkout, f.path, line, prefs.editorTemplate) : null);
+
+  // Diff text size from Settings → Appearance.
+  useEffect(() => {
+    document.documentElement.style.setProperty('--code-size', `${prefs.codeSize}px`);
+  }, [prefs.codeSize]);
+
+  const notesFor = (f: FileChange): NotesHandlers | undefined => (notesOn ? {
+    list: notesApi.notes.filter((n) => n.path === f.path),
+    add: (side, line, quote, text) => notesApi.add({ path: f.path, side, line, quote, text }),
+    edit: notesApi.edit,
+    remove: notesApi.remove,
+  } : undefined);
+
+  const revealNote = (n: Note) => {
+    const f = files.find((x) => x.path === n.path);
+    if (!f) return;
+    if (!isExpanded(f)) toggleExpanded(f);
+    if (query) setQuery('');
+    select(n.path);
+    // The diff may still be loading; give it a moment, then centre the note itself.
+    setTimeout(() => {
+      document.querySelector(`[data-note-id="${CSS.escape(n.id)}"]`)?.scrollIntoView?.({ block: 'center' });
+    }, 300);
   };
 
   const toggleExpanded = (f: FileChange) =>
@@ -199,54 +314,154 @@ export function FilesTab(props: FilesTabProps) {
       const f = currentFile();
       if (f) toggleExpanded(f);
     },
-    focusFilter: () => { if (ready && !helpOpen) filterInput.current?.focus(); },
+    focusFilter: () => {
+      if (!ready || helpOpen) return;
+      if (prefs.showTree) { filterInput.current?.focus(); return; }
+      // The filter lives in the tree: bring the tree back, then focus once it has rendered.
+      updatePrefs({ showTree: true });
+      requestAnimationFrame(() => filterInput.current?.focus());
+    },
     showHelp: () => { if (ready) setHelpOpen(true); },
+    nextChange: () => { if (ready && !helpOpen) jumpChange(1); },
+    prevChange: () => { if (ready && !helpOpen) jumpChange(-1); },
+    toggleTree: () => { if (ready && !helpOpen) updatePrefs({ showTree: !prefs.showTree }); },
   });
 
   if (!ready) return <FilesSkeleton />;
 
+  const toggle = (on: boolean, label: string, hint: string, icon: Parameters<typeof Icon>[0]['name'], onClick: () => void) => (
+    <button
+      type="button" aria-pressed={on} aria-label={label} onClick={onClick}
+      {...tip(hint, { dir: 's', className: `toolbar-icon${on ? ' is-active' : ''}` })}
+    ><Icon name={icon} /></button>
+  );
+
   return (
-    <div className="files-tab">
-      <aside className="files-sidebar">
-        <div className="files-filter-wrap">
-          <Icon name="search" className="files-filter-icon" />
-          <input
-            type="text" className="text-input files-filter" placeholder="Filter files"
-            aria-label="Filter files" ref={filterInput} value={query} onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Escape') return;
-              // First Esc clears the filter, the next one leaves the field.
-              if (query) setQuery('');
-              else e.currentTarget.blur();
-            }}
-          />
-          <kbd className="files-filter-kbd" aria-hidden="true">/</kbd>
-        </div>
-        <nav className="file-tree" aria-label="File tree">
-          <FileTree
-            nodes={tree} stateFor={treeState} activePath={active} onSelect={select}
-            renderActions={(f) => <FileMenu repoId={repoId} path={f.path} />}
-          />
-        </nav>
-      </aside>
-      <div className="files-cards">
-        <div className="files-toolbar">
-          <div className="diff-toolbar" role="group" aria-label="Diff layout">
-            {(['unified', 'split'] as const).map((m) => (
-              <button
-                key={m} type="button" className={`diff-toolbar-button${mode === m ? ' active' : ''}`}
-                aria-pressed={mode === m} onClick={() => chooseMode(m)}
-              >
-                <Icon name={m === 'unified' ? 'rows' : 'columns'} />{m === 'unified' ? 'Unified' : 'Split'}
-              </button>
-            ))}
+    <div className={`files-tab${prefs.showTree ? '' : ' is-tree-hidden'}`}>
+      {prefs.showTree && (
+        <aside className="files-sidebar">
+          <div className="files-filter-row">
+            <div className="files-filter-wrap">
+              <Icon name="search" className="files-filter-icon" />
+              <input
+                type="text" className="text-input files-filter" placeholder="Filter files"
+                aria-label="Filter files" ref={filterInput} value={query} onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  // First Esc clears the filter, the next one leaves the field.
+                  if (query) setQuery('');
+                  else e.currentTarget.blur();
+                }}
+              />
+              <kbd className="files-filter-kbd" aria-hidden="true">/</kbd>
+            </div>
+            {toggle(
+              prefs.hideViewed, 'Hide viewed files',
+              prefs.hideViewed ? `Showing unviewed files only${hiddenViewed ? ` (${hiddenViewed} hidden)` : ''}` : 'Hide viewed files',
+              prefs.hideViewed ? 'eyeOff' : 'eye', () => updatePrefs({ hideViewed: !prefs.hideViewed }),
+            )}
           </div>
-          <button type="button" className="shortcut-hint" onClick={() => setHelpOpen(true)}>Press ? for shortcuts</button>
+          <div className="files-tree-bar">
+            <span className="files-count">
+              {query.trim() || prefs.hideViewed
+                ? `${visible.length} of ${files.length} files`
+                : `${files.length} ${files.length === 1 ? 'file' : 'files'}`}
+            </span>
+            <span className="files-tree-bar-actions">
+              {allDirs.length > 0 && toggle(
+                false, anyOpen ? 'Collapse all folders' : 'Expand all folders',
+                anyOpen ? 'Collapse all folders' : 'Expand all folders',
+                anyOpen ? 'collapseAll' : 'expandAll',
+                () => setCollapsed(anyOpen ? new Set(allDirs) : new Set()),
+              )}
+              <TreeOptions
+                group={prefs.treeGroup} sort={prefs.treeSort}
+                onGroup={(treeGroup) => updatePrefs({ treeGroup })}
+                onSort={(treeSort) => updatePrefs({ treeSort })}
+              />
+            </span>
+          </div>
+          <nav className="file-tree" aria-label="File tree">
+            <FileTree
+              nodes={tree} stateFor={treeState} activePath={active} onSelect={select}
+              collapsed={collapsed} onCollapsedChange={setCollapsed}
+              fullPaths={prefs.treeGroup === 'flat' || prefs.treeGroup === 'status'}
+              renderActions={(f) => (
+                <FileMenu
+                  repoId={repoId} path={f.path}
+                  viewed={blobOf(f) === null ? null : viewedOf(f) === 'viewed'}
+                  onToggleViewed={() => toggleViewed(f)}
+                  editorHref={hrefFor(f)} editorName={editorName}
+                  onReveal={() => {
+                    if (!isExpanded(f)) toggleExpanded(f);
+                    select(f.path);
+                  }}
+                />
+              )}
+            />
+          </nav>
+        </aside>
+      )}
+      <div className="files-cards">
+        <div className="files-toolbar" ref={toolbar}>
+          <div className="toolbar-group">
+            {toggle(prefs.showTree, 'File tree', prefs.showTree ? 'Hide file tree (t)' : 'Show file tree (t)', 'sidebar',
+              () => updatePrefs({ showTree: !prefs.showTree }))}
+            <span className="toolbar-sep" aria-hidden="true" />
+            <div className="diff-toolbar" role="group" aria-label="Diff view">
+              {DIFF_MODES.map((m) => (
+                <button
+                  key={m.id} type="button" aria-pressed={mode === m.id} aria-label={m.label} onClick={() => chooseMode(m.id)}
+                  {...tip(`${m.label}: ${m.hint}`, { dir: 's', className: `diff-toolbar-button${mode === m.id ? ' active' : ''}` })}
+                >
+                  <Icon name={m.icon} />
+                </button>
+              ))}
+            </div>
+            {toggle(prefs.ignoreWhitespace, 'Hide whitespace changes',
+              prefs.ignoreWhitespace ? 'Whitespace changes hidden (git diff -w)' : 'Hide whitespace changes',
+              'whitespace', () => updatePrefs({ ignoreWhitespace: !prefs.ignoreWhitespace }))}
+            {toggle(prefs.wrap, 'Wrap lines', prefs.wrap ? 'Long lines wrap' : 'Long lines scroll sideways', 'wrap',
+              () => updatePrefs({ wrap: !prefs.wrap }))}
+            <span className="toolbar-sep" aria-hidden="true" />
+            <button
+              type="button" aria-label={anyExpanded ? 'Collapse all files' : 'Expand all files'}
+              {...tip(anyExpanded ? 'Collapse all files' : 'Expand all files', { dir: 's', className: 'toolbar-icon' })}
+              disabled={visible.length === 0} onClick={() => setAllExpanded(!anyExpanded)}
+            ><Icon name={anyExpanded ? 'collapseAll' : 'expandAll'} /></button>
+          </div>
+          <div className="toolbar-group">
+            {notesOn && (
+              <NotesPanel
+                notes={notesApi.notes} title={`Review notes: ${compare} → ${base}`}
+                onReveal={revealNote} onRemove={notesApi.remove}
+              />
+            )}
+            <button
+              type="button" aria-label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}
+              {...tip('Keyboard shortcuts (?)', { dir: 'sw', className: 'toolbar-icon' })}
+            ><Icon name="keyboard" /></button>
+          </div>
         </div>
-        {visible.length === 0 && (
-          <Blankslate illustration={query.trim() ? 'search' : 'caughtUp'}>
-            {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
-          </Blankslate>
+        {preflightOn && (
+          <PreflightSummary
+            pf={pf} filter={checkFilter} onFilter={setCheckFilter}
+            hiddenClean={hiddenClean} showClean={showClean} onShowClean={setShowClean}
+          />
+        )}
+        {visible.length === 0 && !preflightOn && (
+          prefs.hideViewed && hiddenViewed > 0 ? (
+            <Blankslate
+              illustration="caughtUp" title="Every file is viewed"
+              action={<button type="button" className="button" onClick={() => updatePrefs({ hideViewed: false })}><Icon name="eye" />Show viewed files</button>}
+            >
+              <p>{hiddenViewed} viewed {hiddenViewed === 1 ? 'file is' : 'files are'} hidden.</p>
+            </Blankslate>
+          ) : (
+            <Blankslate illustration={query.trim() ? 'search' : 'caughtUp'}>
+              {query.trim() ? `No files match "${query.trim()}".` : 'No files changed.'}
+            </Blankslate>
+          )
         )}
         {visible.map((f) => (
           <DiffCard
@@ -261,6 +476,11 @@ export function FilesTab(props: FilesTabProps) {
             saveError={saveErrors[f.path] ? "Couldn't save viewed state" : null}
             registerRef={register(f.path)}
             active={active === f.path}
+            ignoreWhitespace={prefs.ignoreWhitespace}
+            wrap={prefs.wrap}
+            notes={notesFor(f)}
+            findings={preflightOn ? findingsOf(f) : undefined}
+            editorHref={f.status === 'D' ? null : hrefFor(f)} editorName={editorName}
           />
         ))}
       </div>
