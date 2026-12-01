@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BranchLens",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "description": "Review your local git branch like a GitHub PR before you push. Needs the free BranchLens helper (macOS).",
   "homepage_url": "https://github.com/goharattiq/branchlens",
   "icons": {
