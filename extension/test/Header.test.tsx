@@ -12,7 +12,7 @@ describe('Header settings button', () => {
     render(
       <Header
         repos={[]} branches={null} recent={[]} summary={null} tab="files" progress={null}
-        fetching={false} fetchError={null} onRepo={() => {}} onBase={() => {}} onCompare={() => {}}
+        fetching={false} refreshing={false} fetchError={null} onRepo={() => {}} onBase={() => {}} onCompare={() => {}}
         onTab={() => {}} onFetch={() => {}} onRefresh={() => {}}
       />,
     );

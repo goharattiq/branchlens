@@ -171,7 +171,7 @@ export function ReviewShell() {
       <Header
         repos={sortedRepos} repoId={state.repo} base={state.base} compare={state.compare}
         branches={data.branches} recent={recent} summary={data.summary} tab={state.tab}
-        progress={progress} fetching={data.fetching} fetchError={data.fetchError}
+        progress={progress} fetching={data.fetching} refreshing={data.refreshing} fetchError={data.fetchError}
         onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}
         onTab={sel.setTab} onFetch={() => void data.fetchRemote()} onRefresh={data.refresh}
       />

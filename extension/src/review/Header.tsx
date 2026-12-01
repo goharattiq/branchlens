@@ -23,6 +23,7 @@ export interface HeaderProps {
   tab: UrlState['tab'];
   progress: Progress | null;
   fetching: boolean;
+  refreshing: boolean;
   fetchError: RpcError | null;
   onRepo(id: string): void;
   onBase(name: string): void;
@@ -148,9 +149,10 @@ export function Header(p: HeaderProps) {
             <Icon name="download" className={p.fetching ? 'is-busy' : undefined} />
           </button>
           <button
-            type="button" disabled={!p.repoId} onClick={p.onRefresh} aria-label="Refresh"
-            {...tip('Re-read branches and commits from the local repo', { dir: 'sw', className: 'button icon-button' })}
-          ><Icon name="sync" /></button>
+            type="button" disabled={!p.repoId || p.refreshing} onClick={p.onRefresh}
+            aria-label={p.refreshing ? 'Refreshing…' : 'Refresh'} aria-busy={p.refreshing}
+            {...tip(p.refreshing ? 'Refreshing…' : 'Re-read branches and commits from the local repo', { dir: 'sw', className: 'button icon-button' })}
+          ><Icon name="sync" className={p.refreshing ? 'is-busy' : undefined} /></button>
           <ThemeToggle compact />
           <button
             type="button" aria-label="Settings" onClick={() => void chrome.runtime.openOptionsPage()}

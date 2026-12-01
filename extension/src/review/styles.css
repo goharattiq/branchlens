@@ -206,15 +206,17 @@ input[type="checkbox"] { accent-color: var(--bgColor-accent-emphasis); margin: 0
 .count-del { color: var(--fgColor-danger); }
 
 /* ---------- Tooltips ---------- */
-/* Text comes from data-tooltip through a pseudo-element: decorative, so every tooltipped control
-   keeps its own accessible name (see ui/Tooltip.tsx). */
+/* The text comes from data-tooltip (see ui/Tooltip.tsx) and is drawn in one shared bubble that lives
+   on <body> (ui/tooltipLayer.ts), so no scrolling ancestor or window edge can clip it. The bubble is
+   decorative — every tooltipped control keeps its own accessible name — so it is aria-hidden.
+   The tooltipped-<dir> class is the preferred side, read by the layer. */
 
-.tooltipped { position: relative; }
 .tooltip-wrap { display: inline-flex; }
-.tooltipped::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  z-index: 60;
+.tip-bubble {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
   width: max-content;
   max-width: 260px;
   padding: 4px 8px;
@@ -225,33 +227,20 @@ input[type="checkbox"] { accent-color: var(--bgColor-accent-emphasis); margin: 0
   color: var(--fgColor-onEmphasis);
   background: var(--tooltip-bgColor);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-floating);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  /* Hides at once when the pointer leaves… */
   transition: opacity 80ms linear, visibility 0s linear 80ms;
 }
-/* Keyboard focus shows the bubble; a mouse click's focus does not, or it would stay up after the click. */
-.tooltipped:hover::after,
-.tooltipped:focus-visible::after,
-.tooltipped:has(:focus-visible)::after {
+.tip-bubble.is-shown {
   opacity: 1;
   visibility: visible;
-  /* …but waits a beat before showing, so sweeping across a toolbar doesn't flash every bubble. */
-  transition: opacity 80ms linear 400ms, visibility 0s linear 400ms;
+  transition: opacity 80ms linear;
 }
 @media (prefers-reduced-motion: reduce) {
-  .tooltipped::after { transition: none; }
+  .tip-bubble { transition: none; }
 }
-
-/* Vertical placements: centred, or pinned to one edge when the control sits near the window edge. */
-.tooltipped-s::after, .tooltipped-se::after, .tooltipped-sw::after { top: calc(100% + 6px); }
-.tooltipped-n::after, .tooltipped-ne::after, .tooltipped-nw::after { bottom: calc(100% + 6px); }
-.tooltipped-s::after, .tooltipped-n::after { left: 50%; transform: translateX(-50%); }
-.tooltipped-se::after, .tooltipped-ne::after { left: 0; }
-.tooltipped-sw::after, .tooltipped-nw::after { right: 0; }
-.tooltipped-e::after { left: calc(100% + 6px); top: 50%; transform: translateY(-50%); }
-.tooltipped-w::after { right: calc(100% + 6px); top: 50%; transform: translateY(-50%); }
 
 /* Notices */
 .notice {
