@@ -77,31 +77,40 @@ BranchLens is a git diff viewer for code review of your own local branch. It giv
 
 Compare any two branches (base...compare, three-dot, with rename detection) and the diff matches what GitHub will show on the pull request.
 
-• Commits tab: click a commit to see only its changes, shift-click for a range. Merge commits show only what you changed while merging.
-• Files changed tab: file tree, path filter, unified or split diffs, word-level and syntax highlighting, expandable context.
-• Pre-flight checks: before you push, list only the lines a reviewer would flag: console.log, debugger, .only tests, merge conflict markers, likely secrets and TODOs. Add your own patterns.
-• Private line notes: comment on any line, then copy them all as a Markdown checklist for the PR description.
-• Review locally from GitHub: on a github.com compare or pull request page, one click opens the same comparison against your local checkout.
-• Open in editor: jump from a diff to the file in VS Code, Cursor, Windsurf or Zed.
-• Viewed ticks with a progress bar. A tick clears when a later commit changes the file.
+REVIEW LIKE A REVIEWER
+• Files changed: file tree, path filter, unified or split diffs, word-level and syntax highlighting, expandable context.
 • Group the file list as a folder tree, by folder, by status or flat, sorted by path, size of change or status.
-• Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
+• Commits: a dated timeline. Click a commit to see only its changes, shift-click for a range, filter by author or type. Merge commits show only what you changed while merging.
+• Viewed ticks with a progress bar. A tick clears when a later commit changes the file.
+• Hide whitespace changes, soft-wrap long lines, hide viewed files, collapse or expand everything.
+
+CATCH IT BEFORE YOUR REVIEWER DOES
+• Pre-flight: checks every line your branch adds for console.log, debugger, .only/.skip tests, conflict markers, likely secrets and TODOs, and lists only those, worst first. Add your own patterns.
+• Private line notes: jot a note on any line, then copy them all as a Markdown checklist for your PR description.
+• Analytics tab: a summary of the branch: what kind of files changed, where the weight is, the biggest files and the commits.
+
+FITS YOUR WORKFLOW
 • Every git repo under your project folders in one picker, with linked worktrees folded in.
-• Keyboard shortcuts (j/k, n/p, v) and light, dark and system themes.
-• Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
+• On a github.com compare or pull request page, a "Review locally" button opens the same comparison against your checkout.
+• Open on GitHub: jump from your branch to github.com's compare page to start the pull request.
+• Open any changed file in VS Code or Cursor.
+• Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
+• Light, dark and system themes.
+
+Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
 
 REQUIREMENT: BranchLens uses a small open-source helper that runs your real git on your Mac (macOS, Node.js 18+, git). Install it once:
   1. Get the code: https://github.com/goharattiq/branchlens
   2. Run: npm install && ./install/install.sh
   3. Click the BranchLens toolbar icon and add the folder that holds your repositories.
 
-Privacy: no tracking, no accounts, no servers. Your code and review data stay on your computer.
+Privacy: no tracking, no telemetry, no accounts, no servers. Your code, notes and settings stay on your computer. On github.com, BranchLens reads only the page address and branch names to show its button, and sends nothing anywhere.
 ```
 
 **Icon:** taken from the package (`icons/icon-128.png`).
 
-**Screenshots (1280×800, upload in this order):**
-`docs/screenshots/files-dark.png`, `files-light.png`, `split-dark.png`, `preflight-dark.png`, `notes-dark.png`, `settings-preflight-dark.png`, `commits-dark.png`, `options-dark.png`.
+**Screenshots (1280×800, the store takes at most 5; upload in this order):**
+`docs/screenshots/files-dark.png`, `split-dark.png`, `preflight-dark.png`, `notes-dark.png`, `commits-dark.png`.
 
 **Homepage URL:** https://github.com/goharattiq/branchlens
 **Support URL:** https://github.com/goharattiq/branchlens/issues
