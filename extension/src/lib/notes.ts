@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { storage, type Note } from './storage';
 
 /**
- * Private line notes: what you'd leave as review comments on your own branch. They never leave the
- * browser; "Copy as Markdown" puts them on the clipboard for a PR description or a to-do list.
+ * Private line notes: what you'd leave as review comments on your own branch. They stay in the
+ * browser's local storage; "Copy as Markdown" puts them on the clipboard for a PR description or a
+ * to-do list. The one way they leave is if you choose "Open with your notes as the description" on
+ * the GitHub link — that prefills them into github.com's new-PR form (see prLink.ts); nothing is
+ * sent until you submit that form yourself.
  */
 
 export type { Note };

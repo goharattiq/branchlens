@@ -7,6 +7,7 @@ import { Icon, Logo, type IconName } from '../ui/Icon';
 import { onTabListKeyDown } from '../ui/tabs';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { tip } from '../ui/Tooltip';
+import { GithubLink } from './GithubLink';
 import { Picker } from './Picker';
 
 export interface Progress { viewed: number; total: number }
@@ -17,6 +18,8 @@ export interface HeaderProps {
   base?: string;
   compare?: string;
   branches: BranchList | null;
+  /** The repo being reviewed, for the GitHub return-trip link. */
+  currentRepo: Repo | null;
   /** Recently used branch names for this repo, most recent first. */
   recent: string[];
   summary: CompareSummary | null;
@@ -153,6 +156,7 @@ export function Header(p: HeaderProps) {
             aria-label={p.refreshing ? 'Refreshing…' : 'Refresh'} aria-busy={p.refreshing}
             {...tip(p.refreshing ? 'Refreshing…' : 'Re-read branches and commits from the local repo', { dir: 'sw', className: 'button icon-button' })}
           ><Icon name="sync" className={p.refreshing ? 'is-busy' : undefined} /></button>
+          <GithubLink repo={p.currentRepo} base={p.base} compare={p.compare} branches={p.branches} />
           <ThemeToggle compact />
           <button
             type="button" aria-label="Settings" onClick={() => void chrome.runtime.openOptionsPage()}

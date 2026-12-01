@@ -11,7 +11,7 @@ describe('Header settings button', () => {
     (globalThis as any).chrome = { runtime: { openOptionsPage } };
     render(
       <Header
-        repos={[]} branches={null} recent={[]} summary={null} tab="files" progress={null}
+        repos={[]} branches={null} currentRepo={null} recent={[]} summary={null} tab="files" progress={null}
         fetching={false} refreshing={false} fetchError={null} onRepo={() => {}} onBase={() => {}} onCompare={() => {}}
         onTab={() => {}} onFetch={() => {}} onRefresh={() => {}}
       />,

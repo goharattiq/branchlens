@@ -22,6 +22,15 @@ There is no analytics, no telemetry, no account and no server.
 - **Pre-flight checks** run inside your browser on the diffs the helper returns; nothing is uploaded. **Export
   settings** writes a JSON file to your Downloads folder and **Import** reads one you choose; neither contacts a server.
 
+## Opening a comparison on GitHub
+
+When the branch you are reviewing has a GitHub remote and is pushed, the **Open on GitHub** button opens github.com's
+compare page for that branch in a new tab. This is the one action that leaves your computer, and only because you asked
+for it: BranchLens builds a plain `github.com/.../compare/...` link and opens it — it uses no token and sends nothing on
+its own. If you choose **Open with your notes as the description**, your private line notes for that comparison are
+placed into the address of that link so github.com's new-pull-request form opens with them already filled in. Nothing is
+submitted to GitHub until you fill in and submit that form yourself.
+
 Uninstalling the extension removes its `chrome.storage` data. To remove the helper, delete `~/.branchlens` and
 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json`.
 
