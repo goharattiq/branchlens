@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
 import type { RpcError } from '../lib/hostClient';
 import { relativeTime } from '../lib/time';
@@ -5,6 +6,7 @@ import type { UrlState } from '../lib/urlState';
 import { Icon, Logo, type IconName } from '../ui/Icon';
 import { onTabListKeyDown } from '../ui/tabs';
 import { ThemeToggle } from '../ui/ThemeToggle';
+import { tip } from '../ui/Tooltip';
 import { Picker } from './Picker';
 
 export interface Progress { viewed: number; total: number }
@@ -34,7 +36,8 @@ export interface HeaderProps {
 export function formatSummary(s: CompareSummary): string {
   const adds = s.files.reduce((n, f) => n + (f.additions ?? 0), 0);
   const dels = s.files.reduce((n, f) => n + (f.deletions ?? 0), 0);
-  return `${s.commits.length} commits · ${s.files.length} files changed · +${adds} −${dels}`;
+  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  return `${n(s.commits.length, 'commit', 'commits')} · ${n(s.files.length, 'file changed', 'files changed')} · +${adds} −${dels}`;
 }
 
 const DETACHED = 'HEAD';
@@ -65,12 +68,33 @@ export function DiffStat({ additions, deletions }: { additions: number; deletion
   );
 }
 
-const TABS: ReadonlyArray<{ id: UrlState['tab']; label: string; icon: IconName }> = [
-  { id: 'commits', label: 'Commits', icon: 'commit' },
-  { id: 'files', label: 'Files changed', icon: 'fileCode' },
+const TABS: ReadonlyArray<{ id: UrlState['tab']; label: string; icon: IconName; hint: string }> = [
+  { id: 'commits', label: 'Commits', icon: 'commit', hint: 'Commits on compare that are not on base' },
+  { id: 'files', label: 'Files changed', icon: 'fileCode', hint: 'File-by-file diff, with Viewed ticks' },
+  { id: 'analytics', label: 'Analytics', icon: 'bolt', hint: 'What this branch adds up to: size, shape and commit health' },
 ];
 
+/**
+ * The header is sticky; the files toolbar, file tree and card headers stick below it, so its height
+ * is published as `--header-h` on the root element (and kept current as it wraps or a notice shows).
+ */
+function useHeaderHeight() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const publish = () => document.documentElement.style.setProperty('--header-h', `${el.offsetHeight}px`);
+    publish();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return ref;
+}
+
 export function Header(p: HeaderProps) {
+  const headerRef = useHeaderHeight();
   const branchItems = p.branches?.branches ?? [];
   // While HEAD is detached, "HEAD" is a valid thing to compare.
   const compareItems =
@@ -83,9 +107,9 @@ export function Header(p: HeaderProps) {
   const percent = p.progress && p.progress.total ? (100 * p.progress.viewed) / p.progress.total : 0;
 
   return (
-    <header className="header">
+    <header className="header" ref={headerRef}>
       <div className="header-row header-context">
-        <span className="header-brand" title="BranchLens"><Logo size={22} /></span>
+        <span className="header-brand"><Logo size={24} /><span className="header-wordmark">BranchLens</span></span>
         <Picker
           label="Repo" title="Switch repository" icon="repo" placeholder="Select repo" items={p.repos}
           value={p.repoId ?? null} getKey={repoKey} getLabel={repoLabel} onChange={p.onRepo}
@@ -115,19 +139,22 @@ export function Header(p: HeaderProps) {
         )}
         <span className="header-actions">
           <button
-            type="button" className="button" disabled={!p.repoId || p.fetching} onClick={p.onFetch}
-            title="Run git fetch for this repo"
+            type="button" disabled={!p.repoId || p.fetching} onClick={p.onFetch}
+            aria-label={p.fetching ? 'Fetching…' : 'Fetch'} aria-busy={p.fetching}
+            {...tip(p.fetching ? 'Fetching…' : 'Fetch from remotes (git fetch --prune)', {
+              dir: 'sw', className: 'button icon-button',
+            })}
           >
-            <Icon name="download" className={p.fetching ? 'is-busy' : undefined} />{p.fetching ? 'Fetching…' : 'Fetch'}
+            <Icon name="download" className={p.fetching ? 'is-busy' : undefined} />
           </button>
           <button
-            type="button" className="button icon-button" disabled={!p.repoId} onClick={p.onRefresh}
-            aria-label="Refresh" title="Re-read branches and commits from the local repo"
+            type="button" disabled={!p.repoId} onClick={p.onRefresh} aria-label="Refresh"
+            {...tip('Re-read branches and commits from the local repo', { dir: 'sw', className: 'button icon-button' })}
           ><Icon name="sync" /></button>
           <ThemeToggle compact />
           <button
-            type="button" className="button icon-button" aria-label="Settings" title="Settings"
-            onClick={() => void chrome.runtime.openOptionsPage()}
+            type="button" aria-label="Settings" onClick={() => void chrome.runtime.openOptionsPage()}
+            {...tip('Project folders, repos and skip rules', { dir: 'sw', className: 'button icon-button' })}
           ><Icon name="gear" /></button>
         </span>
       </div>
@@ -143,13 +170,13 @@ export function Header(p: HeaderProps) {
       <div className="header-row header-tabs">
         <div className="tabnav" role="tablist" aria-label="Review sections" onKeyDown={onTabListKeyDown}>
           {TABS.map((t) => {
-            const count = counts ? (t.id === 'commits' ? counts.commits : counts.files) : null;
+            const count = counts && t.id !== 'analytics' ? (t.id === 'commits' ? counts.commits : counts.files) : null;
             const selected = p.tab === t.id;
             return (
               <button
                 key={t.id} type="button" role="tab" aria-selected={selected} tabIndex={selected ? 0 : -1}
-                className={`tab${selected ? ' active' : ''}`}
                 aria-label={count === null ? t.label : `${t.label} (${count})`}
+                {...tip(t.hint, { dir: 'se', className: `tab${selected ? ' active' : ''}` })}
                 onClick={() => p.onTab(t.id)}
               >
                 <Icon name={t.icon} />

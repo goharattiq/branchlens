@@ -391,11 +391,11 @@ describe('App: selection, persistence and URL', () => {
     await waitFor(() => expect(calls('compareSummary')).toHaveLength(1));
     await user.click(pickerButton('Base'));
     await user.click(screen.getByRole('option', { name: /^main/ }));
-    await screen.findByText('1 commits · 1 files changed · +1 −1');
+    await screen.findByText('1 commit · 1 file changed · +1 −1');
     slow.resolve(summary3);
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(SUMMARY)).toBeNull();
-    expect(screen.getByText('1 commits · 1 files changed · +1 −1')).toBeTruthy();
+    expect(screen.getByText('1 commit · 1 file changed · +1 −1')).toBeTruthy();
   });
 });
 
@@ -570,5 +570,41 @@ describe('App: refresh', () => {
     expect(calls('listBranches')).toHaveLength(2);
     expect(calls('fetch')).toHaveLength(0);
     expect(location.search).toBe(search);
+  });
+});
+
+describe('App: GitHub hand-off', () => {
+  const withRemote: Repo = { ...repoB, remotes: ['git@github.com:acme/beta-app.git'] };
+
+  it('opens the repo whose remote matches, with the local refs, and drops the hand-off from the URL', async () => {
+    handlers.discoverRepos = () => [repoA, withRemote];
+    history.replaceState(null, '', '/?gh=acme/beta-app&ghBase=release&ghCompare=beta-feature');
+    render(<App />);
+    await waitFor(() => expect(pickerButton('Repo').getAttribute('aria-label')).toBe('Repo: beta'));
+    await waitFor(() => expect(pickerButton('Base').getAttribute('aria-label')).toBe('Base: origin/release'));
+    expect(pickerButton('Compare').getAttribute('aria-label')).toBe('Compare: beta-feature');
+    await waitFor(() => expect(location.search).not.toContain('gh='));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('says which branch it could not find, and lets the defaults fill in', async () => {
+    handlers.discoverRepos = () => [repoA, withRemote];
+    history.replaceState(null, '', '/?gh=acme/beta-app&ghBase=main&ghCompare=gone');
+    render(<App />);
+    const banner = await screen.findByRole('status');
+    expect(banner.textContent).toContain('Branch gone not found locally.');
+    await waitFor(() => expect(pickerButton('Compare').getAttribute('aria-label')).toBe('Compare: beta-feature'));
+    expect(pickerButton('Base').getAttribute('aria-label')).toBe('Base: origin/main');
+  });
+
+  it('reports a repository it cannot find and keeps the usual repo', async () => {
+    history.replaceState(null, '', '/?gh=acme/elsewhere&ghBase=main');
+    const user = userEvent.setup();
+    render(<App />);
+    const banner = await screen.findByRole('status');
+    expect(banner.textContent).toContain('No local repository matches acme/elsewhere');
+    await screen.findByText(SUMMARY);
+    await user.click(within(banner).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });

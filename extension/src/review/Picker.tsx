@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from '../ui/Icon';
+import { tip } from '../ui/Tooltip';
 
 export interface PickerProps<T> {
   items: T[];
@@ -13,7 +14,7 @@ export interface PickerProps<T> {
   placeholder: string;
   /** Accessible name prefix, e.g. "Base". */
   label?: string;
-  /** Heading of the open menu, e.g. "Switch repository". */
+  /** Heading of the open menu, and the button's tooltip, e.g. "Switch repository". */
   title?: string;
   /** Leading icon on the button. */
   icon?: IconName;
@@ -84,12 +85,15 @@ export function Picker<T>(props: PickerProps<T>) {
   };
 
   const activeId = visible[active] ? `${listId}-${active}` : undefined;
+  // While the menu is open, its own heading says the same thing, so the bubble would only be noise.
+  const buttonTip = title && !open ? tip(title, { dir: 'se', className: 'picker-button' }) : { className: 'picker-button' };
 
   return (
     <div className={`picker${mono ? ' picker-mono' : ''}`} ref={root}>
       <button
-        type="button" className="picker-button" aria-haspopup="listbox" aria-expanded={open}
+        type="button" aria-haspopup="listbox" aria-expanded={open}
         aria-label={label ? `${label}: ${buttonText}` : undefined}
+        {...buttonTip}
         onClick={() => (open ? setOpen(false) : openMenu())}
       >
         {icon && <Icon name={icon} className="picker-icon" />}

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 /**
  * 16px line icons drawn in the style of GitHub's Octicons. All are decorative: they carry no text
@@ -115,6 +115,66 @@ const ICONS = {
   keyboard: <path d="M1.75 4h12.5v8H1.75zM4.25 6.75h.01M6.75 6.75h.01M9.25 6.75h.01M11.75 6.75h.01M5 9.5h6" />,
   columns: <path d="M2 2.75h12v10.5H2zM8 2.75v10.5" />,
   rows: <path d="M2 2.75h12v10.5H2zM2 8h12" />,
+  sidebar: (
+    <>
+      <path d="M2 2.75h12v10.5H2zM6.25 2.75v10.5" />
+      <path d="M3.5 5.25h1.25M3.5 7.5h1.25" />
+    </>
+  ),
+  // Pilcrow: the usual mark for invisible characters (whitespace).
+  whitespace: <path d="M7.25 13.25V2.75h4.5M10 2.75v10.5M7.25 2.75a2.75 2.75 0 0 0 0 5.5" />,
+  wrap: <path d="M2 3.75h12M2 8h9.25a2.25 2.25 0 0 1 0 4.5H8.5M10 11L8.5 12.5 10 14M2 12.25h3.5" />,
+  collapseAll: <path d="M8 1.75v4M5.75 3.5L8 5.75l2.25-2.25M8 14.25v-4M5.75 12.5L8 10.25l2.25 2.25M2.5 8h11" />,
+  expandAll: <path d="M8 5.75v-4M5.75 4L8 1.75 10.25 4M8 10.25v4M5.75 12L8 14.25 10.25 12M2.5 8h11" />,
+  eye: (
+    <>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+      <path d="M2.5 2.5l11 11" />
+    </>
+  ),
+  comment: <path d="M2.25 3h11.5v8H8.25L5 13.5V11H2.25z" />,
+  linkExternal: <path d="M9.5 2.5h4v4M13.5 2.5l-6 6M12 9.5v4H2.5V4H6.5" />,
+  markdown: (
+    <>
+      <path d="M1.75 3.5h12.5v9H1.75z" />
+      <path d="M4 10.25v-4.5l1.75 2 1.75-2v4.5M10.5 5.75v4.5M9 8.75l1.5 1.5 1.5-1.5" />
+    </>
+  ),
+  // Pre-flight: a shield with a tick.
+  shieldCheck: (
+    <>
+      <path d="M8 1.75l5.25 2v4c0 3.25-2.25 5.5-5.25 6.5-3-1-5.25-3.25-5.25-6.5v-4z" />
+      <path d="M5.75 8l1.5 1.5 3-3" />
+    </>
+  ),
+  severityError: (
+    <>
+      <path d="M5.25 1.75h5.5l3.5 3.5v5.5l-3.5 3.5h-5.5l-3.5-3.5v-5.5z" />
+      <path d="M8 4.75v3.5M8 10.75v.25" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 7.25v4M8 4.75v.25" />
+    </>
+  ),
+  upload: <path d="M8 10.5V2.5M4.5 6L8 2.5 11.5 6M3 13.5h10" />,
+  bolt: <path d="M9 1.75L3.5 9h4L7 14.25 12.5 7h-4z" />,
+  folderTree: <path d="M1.75 2.25h4l1.25 1.5h3V7h-8.25zM6 9.5v3.25h3M6 11.25h3M9.75 8.25h4.5v2.5h-4.5zM9.75 11.5h4.5V14h-4.5z" />,
+  diffAdded: <path d="M2.5 2.5h11v11h-11zM8 5v6M5 8h6" />,
+  diffModified: <path d="M2.5 2.5h11v11h-11zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />,
+  diffRemoved: <path d="M2.5 2.5h11v11h-11zM5 8h6" />,
+  diffRenamed: <path d="M2.5 2.5h11v11h-11zM5 8h6M8.5 5.5L11 8l-2.5 2.5" />,
+  sortAsc: <path d="M2.5 4h7M2.5 8h5M2.5 12h3M12 3.5v9M10 10.5L12 12.75 14 10.5" />,
+  sliders: <path d="M2 4.5h6.5M11.5 4.5h2.5M2 11.5h2.5M7.5 11.5h6.5M10 2.75v3.5M6 9.75v3.5" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICONS;
@@ -150,19 +210,34 @@ export function fileIcon(path: string): IconName {
   return 'file';
 }
 
-/** The BranchLens mark: a lens over a branch. */
+/**
+ * The BranchLens mark: a lens over a two-line diff, on a graphite tile. Same artwork as
+ * extension/icon.svg (the toolbar and store icons) and github/brandMark.ts (the github.com pill).
+ */
 export function Logo({ size = 24 }: { size?: number }) {
+  // Gradient ids must be unique per instance, or a second logo on the page reuses the first one's.
+  const id = useId().replace(/:/g, '');
   return (
     <svg
-      className="logo" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"
+      className="logo" width={size} height={size} viewBox="0 0 128 128" aria-hidden="true" focusable="false"
     >
-      <circle cx="10.5" cy="10.5" r="7.25" />
-      <path d="M16 16l5 5" />
-      <circle cx="8" cy="7.5" r="1.25" />
-      <circle cx="8" cy="13.5" r="1.25" />
-      <circle cx="13" cy="9" r="1.25" />
-      <path d="M8 8.75v3.5M13 10.25c0 1.5-2.5 1.25-5 2" />
+      <defs>
+        <linearGradient id={`${id}-tile`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#24292F" />
+          <stop offset="1" stopColor="#0D1117" />
+        </linearGradient>
+        <linearGradient id={`${id}-glass`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#3FB950" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#3FB950" stopOpacity="0.04" />
+        </linearGradient>
+      </defs>
+      <rect width="128" height="128" rx="28" fill={`url(#${id}-tile)`} />
+      <rect x="1" y="1" width="126" height="126" rx="27" fill="none" stroke="#ffffff" strokeOpacity="0.10" strokeWidth="2" />
+      <circle cx="56" cy="56" r="31" fill={`url(#${id}-glass)`} />
+      <rect x="38" y="43" width="36" height="9" rx="4.5" fill="#F85149" />
+      <rect x="38" y="60" width="28" height="9" rx="4.5" fill="#3FB950" />
+      <circle cx="56" cy="56" r="31" fill="none" stroke="#F0F6FC" strokeWidth="9" />
+      <path d="M79 79 L101 101" stroke="#F0F6FC" strokeWidth="13" strokeLinecap="round" />
     </svg>
   );
 }
