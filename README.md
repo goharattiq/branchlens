@@ -1,8 +1,10 @@
 <!-- ░▒▓█ BRANCHLENS — review your local git branch before you open the PR █▓▒░ -->
 
+# BranchLens: local git branch diff and pull request review for Chrome
+
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2DA44E,50:1F883D,100:8250DF&height=220&section=header&text=BranchLens&fontSize=60&fontColor=ffffff&fontAlignY=36&desc=Review%20your%20local%20branch%20before%20you%20open%20the%20PR&descAlignY=58&descSize=18&animation=fadeIn" width="100%" alt="BranchLens" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2DA44E,50:1F883D,100:8250DF&height=220&section=header&text=BranchLens&fontSize=60&fontColor=ffffff&fontAlignY=36&desc=Review%20your%20local%20branch%20before%20you%20open%20the%20PR&descAlignY=58&descSize=18&animation=fadeIn" width="100%" alt="BranchLens: review your local git branch diff before you open the pull request" />
 
 <a href="https://git.io/typing-svg">
   <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=20&duration=3000&pause=800&color=1F883D&center=true&vCenter=true&width=720&lines=%F0%9F%94%8D+A+GitHub-style+PR+page+for+your+local+branch;%F0%9F%8C%BF+Commits%2C+diffs+and+Viewed+ticks%2C+no+push+needed;%F0%9F%94%92+Read-only%3A+nothing+is+written+to+your+repo" alt="Typing tagline" />
@@ -12,29 +14,34 @@
 
 <!-- ── CORE STACK ─────────────────────────────────────────── -->
 <p>
-<img src="https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" />
-<img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
-<img src="https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black" />
-<img src="https://img.shields.io/badge/Node.js-18%2B-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white" />
-<img src="https://img.shields.io/badge/git-2.36%2B-F05032?style=for-the-badge&logo=git&logoColor=white" />
+<a href="https://chromewebstore.google.com/detail/branchlens/enobchglodcjghanmmhdlgdapefdgklb"><img src="https://img.shields.io/chrome-web-store/v/enobchglodcjghanmmhdlgdapefdgklb?style=for-the-badge&logo=googlechrome&logoColor=white&label=Chrome%20Web%20Store" alt="Install BranchLens from the Chrome Web Store" /></a>
+<img src="https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome extension, Manifest V3" />
+<img src="https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5" />
+<img src="https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 18" />
+<img src="https://img.shields.io/badge/Node.js-18%2B-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js 18+" />
+<img src="https://img.shields.io/badge/git-2.36%2B-F05032?style=for-the-badge&logo=git&logoColor=white" alt="git 2.36+" />
 </p>
 <p>
-<img src="https://img.shields.io/badge/macOS-only-000000?style=flat-square&logo=apple&logoColor=white" />
-<img src="https://img.shields.io/badge/diffs-three--dot%2C_like_GitHub-8250DF?style=flat-square" />
-<img src="https://img.shields.io/badge/your_repo-read--only-555555?style=flat-square" />
-<img src="https://img.shields.io/badge/no_server-native_messaging-2EA44F?style=flat-square" />
-<img src="https://img.shields.io/badge/tests-vitest_%2B_e2e-0CA30C?style=flat-square" />
+<img src="https://img.shields.io/badge/macOS-only-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS only" />
+<img src="https://img.shields.io/badge/diffs-three--dot%2C_like_GitHub-8250DF?style=flat-square" alt="Three-dot diffs, like GitHub" />
+<img src="https://img.shields.io/badge/your_repo-read--only-555555?style=flat-square" alt="Read-only: your repo is never written" />
+<img src="https://img.shields.io/badge/no_server-native_messaging-2EA44F?style=flat-square" alt="No server: native messaging" />
+<img src="https://img.shields.io/badge/tests-vitest_%2B_e2e-0CA30C?style=flat-square" alt="Tests: vitest and e2e" />
 </p>
 
 </div>
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/rainbow.png" width="100%" alt="divider" />
 
-## 📡 Transmission
+## 📡 What is BranchLens?
 
 > **BranchLens** is a Chrome extension for **self-reviewing committed work on a local git branch** before you open a
 > GitHub PR. Go through your branch the way a reviewer would on GitHub's PR page: commits, file-by-file diffs,
 > "Viewed" checkboxes, split or unified view.
+
+**[Install BranchLens from the Chrome Web Store](https://chromewebstore.google.com/detail/branchlens/enobchglodcjghanmmhdlgdapefdgklb)**, then set up the free macOS helper (see [Install](#-install)).
+It's a local git diff viewer and code review tool: compare two branches, step through each commit, and catch
+`console.log`, `.only` tests, conflict markers and leaked secrets with pre-push checks, all without pushing.
 
 Nothing needs to be pushed, and nothing is ever written to your repository. The one exception is the **Fetch**
 button, which runs `git fetch --prune` when you press it.
@@ -73,7 +80,7 @@ The UI follows GitHub's Primer design language and your system theme, with a Sys
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## ✨ Highlights
+## ✨ Features
 
 | | |
 |---|---|
@@ -94,7 +101,7 @@ The UI follows GitHub's Primer design language and your system theme, with a Sys
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## 🛰️ System Architecture
+## 🛰️ Architecture
 
 ```mermaid
 flowchart LR
@@ -123,7 +130,7 @@ flowchart LR
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## 🚀 Ignition Sequence
+## 🚀 Install
 
 **Prerequisites** → macOS · Google Chrome · Node.js 18+ · git (2.36+ recommended for the merge-commit view)
 
@@ -138,7 +145,10 @@ npm run build
 ./install/install.sh
 ```
 
-Then load the extension:
+Then add the extension, either way works:
+
+- 🏪 **From the store:** install [BranchLens from the Chrome Web Store](https://chromewebstore.google.com/detail/branchlens/enobchglodcjghanmmhdlgdapefdgklb) and click its toolbar icon.
+- 🧪 **Unpacked, from this checkout:**
 
 1. 🧪 Open `chrome://extensions` and turn on **Developer mode**.
 2. 📂 Click **Load unpacked** and choose the `extension/dist` folder of this project.
@@ -259,7 +269,7 @@ open. In the file tree, the `...` menu next to a file offers **Skip files like t
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## 🛠️ Command Deck
+## 🛠️ Build, test and release
 
 <table>
 <tr><td valign="top">
@@ -317,7 +327,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## 🧬 Tech Constellation
+## 🧬 Tech stack
 
 <div align="center">
 
@@ -351,7 +361,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
-## ⚠️ Non-Negotiable Protocols
+## ⚠️ Design rules
 
 > Load-bearing rules. Break them and either the review lies to you or a web page could read your code.
 
