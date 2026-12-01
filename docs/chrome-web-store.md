@@ -59,35 +59,43 @@ Anyone who installed the helper before this change must re-run `./install/instal
 
 ## 3. Store listing tab (you, copy from here)
 
-**Name:** BranchLens
+**Name (from the manifest, ≤75 characters):** BranchLens: Local Git Branch Diff & PR Review
 
-**Summary (≤132 characters):**
-Review your local git branch like a GitHub PR before you push. Needs the free BranchLens helper (macOS).
+**Summary (from the manifest, ≤132 characters):**
+Review local git branch diffs like a GitHub pull request before you push: commits, split diffs, pre-push checks. Needs macOS helper.
+
+The name and summary ship inside the package, so they change on the store only with a new version. Store search
+weighs the name and summary most, then the description: keep the main phrases (git diff, local branch, code review,
+pull request) in plain sentences near the top, and don't add keyword lists, which the store's spam policy rejects.
 
 **Category:** Developer Tools  **Language:** English
 
 **Description:**
 
 ```text
-BranchLens gives your local git branch a GitHub-style pull-request page, so you can review your own work before you push or open the PR.
+BranchLens is a git diff viewer for code review of your own local branch. It gives the branch a GitHub-style pull request page, so you can self-review every commit and file before you push or open the PR.
+
+Compare any two branches (base...compare, three-dot, with rename detection) and the diff matches what GitHub will show on the pull request.
 
 • Commits tab: click a commit to see only its changes, shift-click for a range. Merge commits show only what you changed while merging.
-• Files changed tab: file tree, path filter, unified or split diffs, syntax highlighting and expandable context.
-• Group the file list as a folder tree, by folder, by status or flat, sorted by path, size of change or status.
+• Files changed tab: file tree, path filter, unified or split diffs, word-level and syntax highlighting, expandable context.
+• Pre-flight checks: before you push, list only the lines a reviewer would flag: console.log, debugger, .only tests, merge conflict markers, likely secrets and TODOs. Add your own patterns.
+• Private line notes: comment on any line, then copy them all as a Markdown checklist for the PR description.
+• Review locally from GitHub: on a github.com compare or pull request page, one click opens the same comparison against your local checkout.
+• Open in editor: jump from a diff to the file in VS Code, Cursor, Windsurf or Zed.
 • Viewed ticks with a progress bar. A tick clears when a later commit changes the file.
+• Group the file list as a folder tree, by folder, by status or flat, sorted by path, size of change or status.
 • Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
 • Every git repo under your project folders in one picker, with linked worktrees folded in.
+• Keyboard shortcuts (j/k, n/p, v) and light, dark and system themes.
 • Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
-• Light, dark and system themes.
-
-Diffs are three-dot (base...compare) with rename detection, so they match what GitHub will show.
 
 REQUIREMENT: BranchLens uses a small open-source helper that runs your real git on your Mac (macOS, Node.js 18+, git). Install it once:
   1. Get the code: https://github.com/goharattiq/branchlens
   2. Run: npm install && ./install/install.sh
   3. Click the BranchLens toolbar icon and add the folder that holds your repositories.
 
-Privacy: no analytics, no accounts, no servers. Everything stays on your computer.
+Privacy: no tracking, no accounts, no servers. Your code and review data stay on your computer.
 ```
 
 **Icon:** taken from the package (`icons/icon-128.png`).
