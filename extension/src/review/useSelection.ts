@@ -44,26 +44,31 @@ export function useSelection(): Selection {
   };
 }
 
-/** Fills in a missing repo/base/compare from saved state and smart defaults, and records the settled choice. */
+/**
+ * Fills in a missing repo/base/compare from saved state and smart defaults, and records the settled
+ * choice. `paused` holds it back while something else is deciding the selection (a GitHub hand-off),
+ * so the two never fight over the same fields.
+ */
 export function useResolveSelection(
   sel: Selection,
   repos: Repo[],
   branches: BranchList | null,
+  paused = false,
 ) {
   const { state, setState, repoState, setRepoState } = sel;
   const { repo, base, compare } = state;
 
   // 1. No repo yet: the most recently opened one.
   useEffect(() => {
-    if (repo || !repoState || repos.length === 0) return;
+    if (paused || repo || !repoState || repos.length === 0) return;
     const last = (r: Repo) => repoState[r.id]?.lastOpened ?? 0;
     const first = [...repos].sort((a, b) => last(b) - last(a))[0];
     setState((s) => (s.repo ? s : { ...s, repo: first.id }));
-  }, [repo, repoState, repos, setState]);
+  }, [paused, repo, repoState, repos, setState]);
 
   // 2. Repo known and its branches loaded: repair/fill base and compare. Values the user (or URL) chose and that still exist are kept.
   useEffect(() => {
-    if (!repo || !repoState || !branches) return;
+    if (paused || !repo || !repoState || !branches) return;
     const saved = repoState[repo];
     const keep = (cur: string | undefined, fallback: string | undefined) => (refExists(branches, cur) ? cur : fallback);
     const d = pickDefaults(branches, { base: keep(base, saved?.base), compare: keep(compare, saved?.compare) });
@@ -72,12 +77,13 @@ export function useResolveSelection(
     if (nextBase !== base || nextCompare !== compare) {
       setState((s) => ({ ...s, base: nextBase, compare: nextCompare }));
     }
-  }, [repo, base, compare, repoState, branches, setState]);
+  }, [paused, repo, base, compare, repoState, branches, setState]);
 
   // 3. A settled, valid selection is remembered for the repo.
   const rsRef = useRef<RepoStateMap | null>(null);
   rsRef.current = repoState;
-  const settled = !!repo && !!base && !!compare && !!branches && refExists(branches, base) && refExists(branches, compare);
+  const settled = !paused && !!repo && !!base && !!compare && !!branches
+    && refExists(branches, base) && refExists(branches, compare);
   useEffect(() => {
     if (!settled || !repo || !base || !compare || !rsRef.current) return;
     const prev = rsRef.current[repo];

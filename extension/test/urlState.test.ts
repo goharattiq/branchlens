@@ -33,4 +33,14 @@ describe('urlState', () => {
     expect(decodeUrlState('commits=,a,,b,')).toEqual({ tab: 'files', commits: ['a', 'b'] });
     expect(decodeUrlState('commits=')).toEqual({ tab: 'files' });
   });
+
+  it('round-trips a GitHub hand-off', () => {
+    const s: UrlState = { tab: 'files', gh: 'acme/app', ghBase: 'main', ghCompare: 'feature/x' };
+    expect(decodeUrlState(encodeUrlState(s))).toEqual(s);
+  });
+
+  it('ignores hand-off refs without a repository, and a repository without an owner', () => {
+    expect(decodeUrlState('ghBase=main&ghCompare=x')).toEqual({ tab: 'files' });
+    expect(decodeUrlState('gh=app&ghBase=main')).toEqual({ tab: 'files' });
+  });
 });

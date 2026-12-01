@@ -20,6 +20,24 @@ function tryRealpath(p: string): string | null {
   }
 }
 
+/**
+ * Remote URLs (`remote.<name>.url`) for one repo, in git's order. `--get-regexp` exits non-zero when a
+ * repo has no remote at all, which is ordinary, so a failure here yields no remotes rather than
+ * hiding the repo.
+ */
+async function readRemotes(gitPath: string, cwd: string): Promise<string[]> {
+  try {
+    const out = await runGit({ gitPath, cwd, args: ['config', '--get-regexp', '^remote\\..*\\.url$'] });
+    return out.stdout
+      .toString('utf8')
+      .split('\n')
+      .map((line) => line.slice(line.indexOf(' ') + 1).trim())
+      .filter((url, i, all) => url !== '' && all.indexOf(url) === i);
+  } catch {
+    return [];
+  }
+}
+
 function readDirents(dir: string): Dirent[] {
   try {
     return readdirSync(dir, { withFileTypes: true });
@@ -79,9 +97,10 @@ export async function discoverRepos(cfg: HostConfig): Promise<Repo[]> {
           .map((l) => l.slice('worktree '.length))
           .map((p) => tryRealpath(p) ?? p)
           .filter((p) => p !== dir);
+        const remotes = await readRemotes(cfg.gitPath, dir);
         const rel = relative(root, dir);
         const displayName = (rel === '' ? basename(root) : rel).split(sep).join('/');
-        return { id, path: dir, root, displayName, worktrees };
+        return { id, path: dir, root, displayName, worktrees, remotes };
       } catch {
         return null; // one unreadable repo (e.g. git refuses it) must not hide the others
       }

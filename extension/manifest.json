@@ -13,9 +13,30 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsphIT4e72kSnekPfvj9OBykadZrNlkXCiq63BfDIJptlOd6ucIKLTLHTZYhlzSE/1c7v1uxNbBhTyAZBv1ZFI/mgKq5bhh37G8m59jWkrHSldgS7K/eIfvbfFnYIrWy1TDHgrUIw2FejSe04YApq2YqjhsP7+0O9Ax2Yu4ILDBWtFBYaSbKmZDG+HpEfqdCM2oGc81LNylOIZOK2MgH68AIzs9ZWcdCiHlnd/0b5oohEGy37EuSIpWyIZ3WWobnOJERT4lPT+YqCfe9oR5KZoTIrjaW9bUhkwQL0lfIzysbEzJiu/sjTLKGZXJXl+wGwHcJ6KtFCOWprWjJLSk3HOwIDAQAB",
   "action": {
     "default_title": "BranchLens",
-    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" }
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
   },
-  "background": { "service_worker": "sw.js", "type": "module" },
-  "permissions": ["nativeMessaging", "storage"],
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://github.com/*"
+      ],
+      "js": [
+        "github.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": [
+    "nativeMessaging",
+    "storage"
+  ],
   "options_page": "options.html"
 }

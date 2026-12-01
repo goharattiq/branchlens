@@ -8,7 +8,12 @@ export type MethodName = 'getRoots' | 'addRoot' | 'removeRoot' | 'discoverRepos'
   | 'compareSummary' | 'fileDiff' | 'fileContent' | 'commitRangeSummary' | 'mergeCommitDiff'
   | 'fetch' | 'hostInfo';
 
-export interface Repo { id: string; path: string; root: string; displayName: string; worktrees: string[] }
+/** `remotes` is absent in repos cached by older versions of the extension. */
+export interface Repo {
+  id: string; path: string; root: string; displayName: string; worktrees: string[];
+  /** Remote URLs as configured (`remote.<name>.url`), in git's order. */
+  remotes?: string[];
+}
 export interface Branch { name: string; kind: 'local' | 'remote'; lastCommitTime: number; worktreePath: string | null }
 export interface BranchList { branches: Branch[]; current: string | null; originHead: string | null }
 export type FileStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T';

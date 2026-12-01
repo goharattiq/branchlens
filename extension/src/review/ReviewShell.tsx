@@ -3,11 +3,15 @@ import type { RpcError } from '../lib/hostClient';
 import { Blankslate } from '../ui/Blankslate';
 import { Icon } from '../ui/Icon';
 import { CommitsSkeleton, FilesSkeleton } from '../ui/Skeleton';
+import { AnalyticsTab } from './AnalyticsTab';
 import { CommitsTab } from './CommitsTab';
 import { FilesPane } from './FilesPane';
 import { Header, type Progress } from './Header';
+import { ReviewEnvContext } from './ReviewEnv';
+import { checkoutFor } from '../lib/editor';
 import { useReviewData } from './useReviewData';
 import { useCommitView } from './useCommitView';
+import { noticeWorthShowing, useGithubHandoff, type HandoffNotice } from './useGithubHandoff';
 import { useResolveSelection, useSelection } from './useSelection';
 
 const NOTHING_TO_REVIEW = "Nothing to review — this branch has no commits that aren't on base.";
@@ -46,11 +50,33 @@ function ErrorView({ error, onRescan }: { error: RpcError; onRescan(): void }) {
   return <Blankslate illustration="broken" title="Something went wrong"><p role="alert">{error.message}</p></Blankslate>;
 }
 
+/** What a GitHub hand-off could not work out, above the review. */
+function HandoffBanner({ notice, onDismiss }: { notice: HandoffNotice; onDismiss(): void }) {
+  const missing = notice.missing.length > 0
+    ? `${notice.missing.length === 1 ? 'Branch' : 'Branches'} ${notice.missing.join(', ')} not found locally.`
+    : '';
+  const message = notice.repoName === null
+    ? `No local repository matches ${notice.slug}. Pick one from the Repo menu, or add its folder in Settings.`
+    : notice.matchedBy === 'name'
+      ? `${notice.slug} was matched to ${notice.repoName} by folder name — no git remote points at it. ${missing}`.trim()
+      : missing;
+  return (
+    <div role="status" className="notice notice-attention handoff-notice">
+      <Icon name="alert" />
+      <span>Opened from GitHub: {message}</span>
+      <button type="button" className="button icon-button" aria-label="Dismiss" onClick={onDismiss}>
+        <Icon name="x" />
+      </button>
+    </div>
+  );
+}
+
 export function ReviewShell() {
   const sel = useSelection();
   const { state } = sel;
   const data = useReviewData(state);
-  useResolveSelection(sel, data.repos, data.branches);
+  const handoff = useGithubHandoff(sel, data.repos, data.branches, data.discovering);
+  useResolveSelection(sel, data.repos, data.branches, handoff.pending);
   const commitView = useCommitView(state, data.summary, sel.setState);
   // Reported by the Files tab; tagged with the comparison it belongs to so a stale value never shows.
   const [reported, setReported] = useState<{ key: string; progress: Progress } | null>(null);
@@ -105,11 +131,20 @@ export function ReviewShell() {
   } else {
     const s = data.summary;
     body = (
-      <div className="tab-body" data-testid="tab-body" data-tab={state.tab} role="tabpanel" aria-label={state.tab === 'commits' ? 'Commits' : 'Files changed'}>
+      <div
+        className="tab-body" data-testid="tab-body" data-tab={state.tab} role="tabpanel"
+        aria-label={state.tab === 'commits' ? 'Commits' : state.tab === 'analytics' ? 'Analytics' : 'Files changed'}
+      >
         {state.tab === 'commits' && s && (
           <CommitsTab
             commits={s.commits} selection={commitView.selection} hint={commitView.hint}
             onSelect={commitView.select}
+          />
+        )}
+        {state.tab === 'analytics' && s && state.base && state.compare && (
+          <AnalyticsTab
+            summary={s} base={state.base} compare={state.compare}
+            onOpenFiles={() => sel.setTab('files')}
           />
         )}
         {state.tab === 'files' && s && state.repo && state.base && state.compare && (
@@ -125,7 +160,13 @@ export function ReviewShell() {
   }
   const progress = state.tab === 'files' && commitView.selection.kind === 'all' && data.summary && reported?.key === filesKey ? reported.progress : null;
 
+  const env = useMemo(
+    () => ({ checkout: data.currentRepo && state.compare ? checkoutFor(data.currentRepo, data.branches, state.compare) : null }),
+    [data.currentRepo, data.branches, state.compare],
+  );
+
   return (
+    <ReviewEnvContext.Provider value={env}>
     <div className="page">
       <Header
         repos={sortedRepos} repoId={state.repo} base={state.base} compare={state.compare}
@@ -134,7 +175,11 @@ export function ReviewShell() {
         onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}
         onTab={sel.setTab} onFetch={() => void data.fetchRemote()} onRefresh={data.refresh}
       />
+      {handoff.notice && noticeWorthShowing(handoff.notice) && (
+        <HandoffBanner notice={handoff.notice} onDismiss={handoff.dismiss} />
+      )}
       <main className="main">{body}</main>
     </div>
+    </ReviewEnvContext.Provider>
   );
 }
