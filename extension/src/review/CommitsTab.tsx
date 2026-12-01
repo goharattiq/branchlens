@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Commit } from '../../../shared/types';
 import type { Selection } from '../lib/commitSelection';
+import { splitSubject } from '../lib/conventional';
 import { dayKey, dayLabel, relativeTime } from '../lib/time';
 import { Blankslate } from '../ui/Blankslate';
 import { Icon } from '../ui/Icon';
 import { tip } from '../ui/Tooltip';
+import { applyCommitFilters, CommitFilters, isFiltering, NO_FILTER, type CommitFilter } from './CommitFilters';
+
+export { splitSubject };
 
 export interface CommitsTabProps {
   /** Newest first. */
@@ -20,20 +24,6 @@ const COPIED_MS = 1500;
 function isSelected(sel: Selection, sha: string): boolean {
   if (sel.kind === 'commit' || sel.kind === 'merge') return sel.sha === sha;
   return sel.kind === 'range' && sel.shas.includes(sha);
-}
-
-/** Conventional Commits: `type(scope)!: subject`. The type becomes a pill and leaves the subject. */
-const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?(!)?:\s+(.*)$/;
-
-export function splitSubject(subject: string): { type?: string; scope?: string; breaking: boolean; rest: string } {
-  const m = CONVENTIONAL.exec(subject.trim());
-  if (!m) return { breaking: false, rest: subject };
-  return {
-    type: m[1],
-    scope: m[2] ? m[2].slice(1, -1) : undefined,
-    breaking: m[3] === '!',
-    rest: m[4],
-  };
 }
 
 /** A stable hue per author, so the same person keeps the same colour across the list. */
@@ -161,10 +151,12 @@ function CommitRow({ commit, selected, position, onSelect }: {
  */
 export function CommitsTab({ commits, selection, hint, onSelect }: CommitsTabProps) {
   const [query, setQuery] = useState('');
-  const listed = useMemo(() => filterCommits(commits, query), [commits, query]);
+  const [filter, setFilter] = useState<CommitFilter>(NO_FILTER);
+  const listed = useMemo(() => applyCommitFilters(filterCommits(commits, query), filter), [commits, query, filter]);
   const groups = useMemo(() => groupByDay(listed), [listed]);
   const merges = commits.filter((c) => c.isMerge).length;
   const authors = new Set(commits.map((c) => c.authorName)).size;
+  const narrowed = query.trim() !== '' || isFiltering(filter);
 
   /** Each selected row's place in its run of selected rows, for one continuous highlight. */
   const positions = useMemo(() => {
@@ -190,16 +182,19 @@ export function CommitsTab({ commits, selection, hint, onSelect }: CommitsTabPro
             onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
           />
         </div>
+        <CommitFilters commits={commits} value={filter} onChange={setFilter} />
         <span className="commits-count">
-          {query.trim() ? `${listed.length} of ${commits.length}` : `${commits.length} ${commits.length === 1 ? 'commit' : 'commits'}`}
-          {merges > 0 && <> · {merges} merge</>}
-          {authors > 1 && <> · {authors} authors</>}
+          {narrowed ? `${listed.length} of ${commits.length}` : `${commits.length} ${commits.length === 1 ? 'commit' : 'commits'}`}
+          {!narrowed && merges > 0 && <> · {merges} merge</>}
+          {!narrowed && authors > 1 && <> · {authors} authors</>}
         </span>
         <span className="commits-hint muted">Click a commit to review it · shift-click for a range</span>
       </div>
       {hint && <p className="notice commit-hint" role="note">{hint}</p>}
       {listed.length === 0 ? (
-        <Blankslate illustration="search">{`No commits match "${query.trim()}".`}</Blankslate>
+        <Blankslate illustration="search">
+          {query.trim() ? `No commits match "${query.trim()}".` : 'No commits match these filters.'}
+        </Blankslate>
       ) : (
         <ul className="commit-list" role="listbox" aria-label="Commits" aria-multiselectable="true">
           {groups.map((g) => (
