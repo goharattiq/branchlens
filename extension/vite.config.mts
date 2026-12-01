@@ -26,6 +26,7 @@ export default defineConfig({
         review: resolve(root, 'review.html'),
         options: resolve(root, 'options.html'),
         sw: resolve(root, 'src/sw.ts'),
+        // The github.com content script has its own IIFE build: extension/vite.content.config.mts.
       },
       output: {
         entryFileNames: (chunk) => (chunk.name === 'sw' ? 'sw.js' : 'assets/[name]-[hash].js'),
