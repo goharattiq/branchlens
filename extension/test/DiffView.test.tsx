@@ -370,3 +370,52 @@ describe('DiffView: expand context', () => {
     expect(within(document.body).queryByText('File too large to expand')).toBeNull();
   });
 });
+
+describe('DiffView: pre-flight', () => {
+  const PRE = ['@@ -1,2 +1,4 @@', ' const a = 1;', '-old();', "+console.log('here');", '+const b = 2;', '+// TODO: tidy', ''].join('\n');
+  const findings = [
+    { checkId: 'console', label: 'Debug logging', description: 'd', severity: 'warning' as const, line: 2, range: [0, 12] as const },
+    { checkId: 'todo', label: 'TODO / FIXME', description: 'd', severity: 'info' as const, line: 4, range: [3, 7] as const },
+  ];
+
+  it('shows each finding with its context and marks the matched text', async () => {
+    setup({ fileDiff: () => ({ kind: 'diff', text: PRE, nextChunk: null }) });
+    const { container } = renderView({ mode: 'preflight', file: file('a.ts'), findings });
+    await waitFor(() => expect(container.querySelector('.diff-preflight')).toBeTruthy());
+    // Both findings are within two lines of each other, so they share one block.
+    expect(container.querySelectorAll('.diff-finding')).toHaveLength(1);
+    expect(container.querySelector('.diff-finding')!.textContent).toContain('Debug logging');
+    expect(container.querySelector('.diff-finding')!.textContent).toContain('line 2');
+    expect(container.querySelector('.diff-finding')!.textContent).toContain('line 4');
+    // Highlighting may split one match into several marks (to keep tags nested); read them per line.
+    const flagged = [...container.querySelectorAll('tr.is-flagged')]
+      .map((tr) => [...tr.querySelectorAll('mark.diff-flag')].map((m) => m.textContent).join(''));
+    expect(flagged).toEqual(['console.log(', 'TODO']);
+    expect(container.querySelectorAll('.diff-hunk')).toHaveLength(0);
+  });
+
+  it('says so when a file has nothing to flag, and waits while it is being checked', async () => {
+    setup({ fileDiff: () => ({ kind: 'diff', text: PRE, nextChunk: null }) });
+    const { again } = renderView({ mode: 'preflight', file: file('a.ts') });
+    await screen.findByText('Checking…');
+    again({ mode: 'preflight', file: file('a.ts'), findings: [] });
+    await screen.findByText('Nothing to flag in this file.');
+  });
+});
+
+describe('DiffView: whitespace and word marks', () => {
+  it('asks the helper for -w only when whitespace is hidden, and says when nothing else changed', async () => {
+    setup({ fileDiff: (p) => ({ kind: 'diff', text: p.ignoreWhitespace ? 'diff --git a/f.py b/f.py\n' : SMALL_GAP, nextChunk: null }) });
+    renderView({ ignoreWhitespace: true });
+    await screen.findByText('Only whitespace changed');
+    expect(calls('fileDiff')[0][1]).toEqual({ repo: REPO, from: 'FROM', to: 'TO', path: 'f.py', ignoreWhitespace: true });
+  });
+
+  it('marks the changed words of a paired line', async () => {
+    const text = ['@@ -1,1 +1,1 @@', '-greeting = "hello world"', '+greeting = "hello there"', ''].join('\n');
+    setup({ fileDiff: () => ({ kind: 'diff', text, nextChunk: null }) });
+    const { container } = renderView({ file: file('notes.txt') });
+    await waitFor(() => expect(container.querySelectorAll('mark.diff-word')).toHaveLength(2));
+    expect([...container.querySelectorAll('mark.diff-word')].map((m) => m.textContent)).toEqual(['world', 'there']);
+  });
+});
