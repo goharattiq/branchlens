@@ -251,6 +251,10 @@ page. It needs a Chromium already cached by Playwright (`~/Library/Caches/ms-pla
 **🏪 Chrome Web Store.** `npm run package` builds `release/branchlens-<version>.zip` for upload. See
 [docs/chrome-web-store.md](docs/chrome-web-store.md) for the listing text, the Privacy-tab answers and the steps.
 
+**🚀 Releases.** Pushing a `v<version>` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it
+tests and packages the extension, attaches the zip to a GitHub release and submits it to the Chrome Web Store. See
+[Automated releases](docs/chrome-web-store.md#automated-releases) for the one-time secret setup.
+
 **🔬 Check against a real repo.** This is read-only and compares the host's numbers with `git diff --shortstat`:
 
 ```bash

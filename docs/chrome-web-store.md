@@ -143,6 +143,50 @@ Click **Submit for review**. Reviews usually take from a few days to a few weeks
 
 ## Releasing an update
 
-1. Bump `version` in `extension/manifest.json` (and `package.json`).
-2. `npm run package`
-3. Dashboard → **Package** → **Upload new package** → **Submit for review**.
+1. Bump `version` in `extension/manifest.json` and `package.json` to the same value, and merge that to `main`.
+2. Tag the merge commit and push the tag:
+
+   ```bash
+   git tag v0.1.2 && git push origin v0.1.2
+   ```
+
+3. The **Release** workflow checks that the tag, `package.json` and `manifest.json` agree, runs the typecheck and tests,
+   builds `branchlens-<version>.zip`, then in parallel:
+   - creates the GitHub release `BranchLens <version>` with generated notes and the zip attached;
+   - uploads the zip to the store item in `extension/store-extension-id.txt` and submits it for review.
+
+The store refuses a version it has already received, so every release needs a new version number.
+
+To do it by hand instead: `npm run package`, then Dashboard → **Package** → **Upload new package** → **Submit for review**.
+
+## Automated releases
+
+The workflow lives in `.github/workflows/release.yml`; the store calls are in `scripts/publish-cws.mjs`
+(Chrome Web Store API v2). The API can only update an item that already exists, which BranchLens does.
+
+### One-time setup (you)
+
+1. **Google Cloud project.** In the [Google Cloud console](https://console.cloud.google.com/), create a project and
+   enable the **Chrome Web Store API**.
+2. **OAuth consent screen.** User type *External*, add your Google account as a test user, then set the publishing
+   status to **In production**. While it stays in *Testing*, Google expires refresh tokens after 7 days and the
+   workflow starts failing a week later. You don't need Google's verification for your own account; you'll just click
+   through an "unverified app" warning once in step 4.
+3. **OAuth client.** Credentials → **Create credentials** → **OAuth client ID**, type *Web application*, authorized
+   redirect URI `https://developers.google.com/oauthplayground`. Keep the client ID and secret.
+4. **Refresh token.** Open the [OAuth Playground](https://developers.google.com/oauthplayground), click the gear →
+   **Use your own OAuth credentials** and paste the client ID and secret. Authorize the scope
+   `https://www.googleapis.com/auth/chromewebstore` with the Google account that owns the store item, then
+   **Exchange authorization code for tokens** and copy the refresh token.
+5. **Publisher ID.** Developer Dashboard → **Publisher** → **Settings**.
+6. **GitHub secrets.** In the repo, Settings → Environments → **New environment** named `chrome-web-store`, and add
+   these environment secrets: `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`, `CWS_PUBLISHER_ID`.
+   Optionally add yourself under **Required reviewers** so each store submission waits for your approval.
+
+### Options
+
+- **Upload without submitting, or skip the store:** Actions → **Release** → **Run workflow**, enter the existing tag and
+  pick `upload` or `skip`. This also re-runs a release (the GitHub release asset is replaced, not duplicated).
+- **Staged publish:** set the repository variable `CWS_PUBLISH_TYPE` to `STAGED_PUBLISH`. After review passes, the
+  new version waits until you press **Publish** in the dashboard.
+- If you change the listing's visibility in the dashboard, publish once by hand before the API can publish again.
