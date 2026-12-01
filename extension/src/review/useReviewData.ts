@@ -29,6 +29,8 @@ export interface ReviewData {
   /** True until the first background repo scan settles. */
   discovering: boolean;
   fetching: boolean;
+  /** True from a Refresh click until the re-read lands, so the button can show it and block repeats. */
+  refreshing: boolean;
   fetchError: RpcError | null;
   /** Reload branches and the comparison (also done when the page becomes visible again). */
   refresh(): void;
@@ -51,8 +53,12 @@ export function useReviewData(state: UrlState): ReviewData {
   const [summaryErr, setSummaryErr] = useState<Keyed<RpcError> | null>(null);
   const [fetching, setFetching] = useState(false);
   const [fetchErr, setFetchErr] = useState<Keyed<RpcError> | null>(null);
+  // Re-reading branches/commits keeps the old data on screen (it is keyed, so nothing clears), so the
+  // Refresh button would otherwise give no sign it did anything. This drives its spinner, and disabling
+  // it while true stops a second click piling on. It clears as soon as the re-read's results land.
+  const [refreshing, setRefreshing] = useState(false);
 
-  const refresh = useCallback(() => setReload((n) => n + 1), []);
+  const refresh = useCallback(() => { setRefreshing(true); setReload((n) => n + 1); }, []);
 
   // New local commits show up when the user comes back from their terminal or editor. The old data stays on
   // screen while the reload runs (results are keyed by repo/base/compare, which do not change).
@@ -114,6 +120,7 @@ export function useReviewData(state: UrlState): ReviewData {
     hostClient.call<BranchList>('listBranches', { repo }).then(
       async (list) => {
         if (!alive) return;
+        setRefreshing(false);
         setBranchesRes({ key: repo, value: list });
         try {
           const store = await storage.get('viewed');
@@ -121,7 +128,7 @@ export function useReviewData(state: UrlState): ReviewData {
           if (Object.keys(pruned).length !== Object.keys(store).length) await storage.set('viewed', pruned);
         } catch { /* pruning is housekeeping; never let it break the page */ }
       },
-      (e) => { if (alive) setBranchesErr({ key: repo, value: toRpcError(e) }); },
+      (e) => { if (alive) { setRefreshing(false); setBranchesErr({ key: repo, value: toRpcError(e) }); } },
     );
     return () => { alive = false; };
   }, [repo, reload]);
@@ -169,7 +176,7 @@ export function useReviewData(state: UrlState): ReviewData {
 
   return {
     repos, currentRepo, branches, summary, mergeBase: summary?.mergeBase ?? null,
-    loading, error, discovering, fetching,
+    loading, error, discovering, fetching, refreshing,
     fetchError: repo ? forKey(fetchErr, repo) : null,
     refresh, fetchRemote, rescan,
   };

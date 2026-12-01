@@ -73,6 +73,7 @@ BranchLens gives your local git branch a GitHub-style pull-request page, so you 
 
 • Commits tab: click a commit to see only its changes, shift-click for a range. Merge commits show only what you changed while merging.
 • Files changed tab: file tree, path filter, unified or split diffs, syntax highlighting and expandable context.
+• Group the file list as a folder tree, by folder, by status or flat, sorted by path, size of change or status.
 • Viewed ticks with a progress bar. A tick clears when a later commit changes the file.
 • Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
 • Every git repo under your project folders in one picker, with linked worktrees folded in.
@@ -92,7 +93,7 @@ Privacy: no analytics, no accounts, no servers. Everything stays on your compute
 **Icon:** taken from the package (`icons/icon-128.png`).
 
 **Screenshots (1280×800, upload in this order):**
-`docs/screenshots/files-dark.png`, `files-light.png`, `split-dark.png`, `commits-dark.png`, `options-dark.png`.
+`docs/screenshots/files-dark.png`, `files-light.png`, `split-dark.png`, `preflight-dark.png`, `notes-dark.png`, `settings-preflight-dark.png`, `commits-dark.png`, `options-dark.png`.
 
 **Homepage URL:** https://github.com/goharattiq/branchlens
 **Support URL:** https://github.com/goharattiq/branchlens/issues
@@ -107,8 +108,12 @@ Show the committed changes on a local git branch as a GitHub-style pull-request 
 - `nativeMessaging`: The extension's only data source is a local helper program, installed by the user, that runs
   read-only git commands on repositories in folders the user chose. Native messaging is how the review page asks it for
   branches, commits and diffs. Without it the extension can't show anything.
-- `storage`: Saves the user's settings (skip rules, hidden repos), the last base/compare branches per repo and which
-  files were marked "Viewed", in the user's own browser profile.
+- `storage`: Saves the user's settings (skip rules, hidden repos, view preferences), the last base/compare branches per
+  repo, which files were marked "Viewed" and the user's private line notes, in the user's own browser profile.
+- Host access `https://github.com/*` (content script): On github.com compare and pull request pages, the extension
+  shows a "Review locally" button that opens the same comparison against the user's local checkout. The script reads
+  only the page URL and, on pull request pages, the base/head branch names in the header. It sends nothing off the
+  device; clicking the button passes the repository and branch names to the extension's own review page.
 
 **Remote code:** No, I am not using remote code. All JavaScript is bundled in the package.
 

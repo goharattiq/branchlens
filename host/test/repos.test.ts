@@ -77,6 +77,19 @@ describe('discoverRepos', () => {
     expect(repos[0].worktrees).toEqual([realpathSync(sibling)]);
   });
 
+  it('lists each repo\'s remote URLs, and none for a repo without remotes', async () => {
+    const root3 = join(top, 'root3');
+    initRepo(join(root3, 'with'));
+    initRepo(join(root3, 'without'));
+    git(join(root3, 'with'), 'remote', 'add', 'origin', 'git@github.com:acme/with.git');
+    git(join(root3, 'with'), 'remote', 'add', 'upstream', 'https://github.com/up/with');
+    const repos = await discoverRepos({ roots: [root3], gitPath: 'git' });
+    expect(repos.map((r) => [r.displayName, r.remotes])).toEqual([
+      ['with', ['git@github.com:acme/with.git', 'https://github.com/up/with']],
+      ['without', []],
+    ]);
+  });
+
   it('skips roots that do not exist', async () => {
     const repos = await discoverRepos({ roots: [join(top, 'gone'), root], gitPath: 'git' });
     expect(repos.map((r) => r.displayName)).toEqual(['a', 'group/b']);

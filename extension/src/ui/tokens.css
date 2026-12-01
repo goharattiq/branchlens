@@ -32,6 +32,7 @@
   --bgColor-inset: #f6f8fa;
   --bgColor-neutral-muted: #818b981f;
   --overlay-bgColor: #ffffff;
+  --tooltip-bgColor: #24292f;
   --overlay-backdrop: #c8d1da66;
 
   /* Text */
@@ -77,6 +78,10 @@
 
   /* Diff */
   --diff-add-bg: #dafbe1;
+  --diff-add-word-bg: #abf2bc;
+  --diff-del-word-bg: #ffcecb;
+  --header-bgColor: #f6f8fae6;
+  --flash-bgColor: #fff8c5;
   --diff-add-num-bg: #aceebb;
   --diff-del-bg: #ffebe9;
   --diff-del-num-bg: #ffcecb;
@@ -111,6 +116,7 @@
     --bgColor-inset: #010409;
     --bgColor-neutral-muted: #6e768166;
     --overlay-bgColor: #161b22;
+    --tooltip-bgColor: #6e7681;
     --overlay-backdrop: #010409b3;
 
     --fgColor-default: #e6edf3;
@@ -151,6 +157,10 @@
     --shadow-floating: 0 0 0 1px #30363d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
 
     --diff-add-bg: #2ea04326;
+    --diff-add-word-bg: #2ea04366;
+    --diff-del-word-bg: #f8514966;
+    --header-bgColor: #161b22e6;
+    --flash-bgColor: #bb800940;
     --diff-add-num-bg: #3fb9504d;
     --diff-del-bg: #f8514926;
     --diff-del-num-bg: #f851494d;
@@ -182,6 +192,7 @@
   --bgColor-inset: #010409;
   --bgColor-neutral-muted: #6e768166;
   --overlay-bgColor: #161b22;
+  --tooltip-bgColor: #6e7681;
   --overlay-backdrop: #010409b3;
 
   --fgColor-default: #e6edf3;
@@ -222,6 +233,10 @@
   --shadow-floating: 0 0 0 1px #30363d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
 
   --diff-add-bg: #2ea04326;
+  --diff-add-word-bg: #2ea04366;
+  --diff-del-word-bg: #f8514966;
+  --header-bgColor: #161b22e6;
+  --flash-bgColor: #bb800940;
   --diff-add-num-bg: #3fb9504d;
   --diff-del-bg: #f8514926;
   --diff-del-num-bg: #f851494d;

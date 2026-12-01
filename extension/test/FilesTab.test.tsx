@@ -139,6 +139,48 @@ describe('FilesTab: filter', () => {
   });
 });
 
+describe('FilesTab: sidebar grouping', () => {
+  const tree = () => screen.getByRole('navigation', { name: 'File tree' });
+
+  it('counts the listed files, and says how many of the whole set they are while filtering', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    expect(await screen.findByText('3 files')).toBeTruthy();
+    await user.type(screen.getByRole('textbox', { name: 'Filter files' }), 'user');
+    expect(screen.getByText('1 of 3 files')).toBeTruthy();
+  });
+
+  it('regroups the tree from the view menu and remembers the choice', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    expect(within(tree()).getByRole('button', { name: /^src\/api,/ })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Group and sort files' }));
+    const groupBy = within(screen.getByRole('group', { name: 'Group by' }));
+    await user.click(groupBy.getByRole('menuitemradio', { name: /^Status/ }));
+
+    expect(within(tree()).getByRole('button', { name: /^Modified, 3 files/ })).toBeTruthy();
+    expect(within(tree()).queryByRole('button', { name: /^src\/api,/ })).toBeNull();
+    // Whole paths, so two files with the same base name stay apart.
+    expect(within(tree()).getByText('users.py').closest('[data-path]')!.textContent).toContain('src/api/users.py');
+    await waitFor(() => expect((data.prefs as Record<string, unknown>).treeGroup).toBe('status'));
+  });
+
+  it('collapses and expands every folder from one button', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('card-src/api/users.py');
+    expect(within(tree()).getByText('users.py')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Collapse all folders' }));
+    expect(within(tree()).queryByText('users.py')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Expand all folders' }));
+    expect(within(tree()).getByText('users.py')).toBeTruthy();
+  });
+});
+
 describe('FilesTab: skipped files', () => {
   it('collapses a skipped card, greys it, names the rule, and expands on click', async () => {
     const user = userEvent.setup();
@@ -284,7 +326,7 @@ describe('FilesTab: cards', () => {
     await screen.findByTestId('card-src/new.ts');
     const c = card('src/new.ts');
     expect(within(c).getByText('src/old.ts → src/new.ts')).toBeTruthy();
-    expect(within(c).getByText('+5 −2')).toBeTruthy();
+    expect(c.querySelector('.diff-card-stats')?.textContent).toBe('+5 −2');
     expect(within(card('img.png')).getByText('Binary')).toBeTruthy();
   });
 

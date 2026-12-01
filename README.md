@@ -56,8 +56,16 @@ The UI follows GitHub's Primer design language and your system theme, with a Sys
 <td><img src="docs/screenshots/commits-dark.png" alt="Commits tab listing the branch's commits" /><br/><sub><b>Commits</b></sub></td>
 </tr>
 <tr>
+<td><img src="docs/screenshots/preflight-dark.png" alt="Pre-flight view: only the leftovers a reviewer would flag, grouped by file with a summary" /><br/><sub><b>Pre-flight</b></sub></td>
+<td><img src="docs/screenshots/notes-dark.png" alt="A private line note and the notes panel with Copy as Markdown" /><br/><sub><b>Private notes</b></sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/options-dark.png" alt="Settings page with side navigation, helper status, project folders and repos" /><br/><sub><b>Settings</b></sub></td>
+<td><img src="docs/screenshots/settings-preflight-dark.png" alt="Pre-flight checks in Settings: switch built-in checks on or off and add your own patterns" /><br/><sub><b>Pre-flight checks</b></sub></td>
+</tr>
+<tr>
 <td><img src="docs/screenshots/picker-dark.png" alt="Searchable branch picker" /><br/><sub><b>Branch picker</b></sub></td>
-<td><img src="docs/screenshots/options-dark.png" alt="Settings page with project folders, repos and skip rules" /><br/><sub><b>Settings</b></sub></td>
+<td></td>
 </tr>
 </table>
 
@@ -72,7 +80,13 @@ The UI follows GitHub's Primer design language and your system theme, with a Sys
 | 🗂️ **Every repo, one picker** | Finds every git repo under your project folders (up to 4 levels deep). Linked worktrees fold into their repo, and recently used repos come first. |
 | 🌿 **Base / Compare pickers** | Searchable, with local and remote branches. Sensible defaults on first use, and your last choice is restored per repo. |
 | 🧾 **Commits tab** | Click a commit to see only its changes, or shift-click for a range. Merge commits show only what *you* changed while merging. |
-| 📄 **Files changed tab** | File tree, path filter, unified/split toggle, syntax highlighting, expandable context and lazy-loaded diffs. |
+| 📄 **Files changed tab** | File tree, path filter, Unified / Split views, word-level highlighting, syntax highlighting, expandable context and lazy-loaded diffs. |
+| 🗃️ **Group the file list** | Nested folder tree, one heading per folder, by status (added / modified / renamed / deleted), or a flat list — sorted by path, by size of change, or by status. Folders carry their file count and `+/−` totals, and grey out once everything in them is reviewed. |
+| 🛡️ **Pre-flight view** | Checks every line your branch adds for what a reviewer would flag — `console.log`, `debugger`, `.only` / `.skip` tests, conflict markers, likely secrets, TODOs — and lists only those, worst first, with a summary you can filter. Add your own patterns in Settings. |
+| 🧹 **Hide whitespace & wrap** | `git diff -w` at the flick of a toggle, soft wrap on or off, hide viewed files, collapse or expand everything. All saved. |
+| 📝 **Private notes** | Leave yourself a note on any line; copy them all as a Markdown checklist for your PR description. They never leave your browser. |
+| 🖊️ **Open in editor** | Jump from a diff to the file in VS Code or Cursor (from the branch's own worktree when it has one). |
+| 🐙 **From GitHub** | On a github.com compare or pull request page, a **Review locally** pill opens the same comparison against your checkout. |
 | ✅ **Viewed ticks** | Collapse a file and fill the progress bar. If a later commit changes the file, the tick clears and it shows "changed since viewed". |
 | 🚫 **Skip rules** | `.gitignore`-style rules, global and per repo, fold away lockfiles, build output and minified files. |
 | 🔄 **Fetch on demand** | `git fetch --prune` only when you press the button. Refresh happens by itself when you come back to the tab. |
@@ -158,7 +172,7 @@ The toolbar icon opens the Review tab, or focuses it if it's already open.
 | **Repo** | Every git repo under your project folders. Linked worktrees are folded into their repo. |
 | **Base** | Defaults to `origin/HEAD`'s target, falling back to `origin/main`, `origin/master`, `main`, `master`, `develop` |
 | **Compare** | Defaults to the branch checked out in the main working copy |
-| **Fetch** | `git fetch --prune` for this repo, then refresh. On failure, git's error is shown and you keep the refs you have. |
+| **Fetch** (download icon) | `git fetch --prune` for this repo, then refresh. On failure, git's error is shown and you keep the refs you have. |
 | **Refresh** | Re-reads branches and commits locally (no fetch). Also runs when you come back to the tab. |
 | **Settings** | Project folders, skip rules and hidden repos |
 
@@ -169,15 +183,17 @@ The toolbar icon opens the Review tab, or focuses it if it's already open.
 | Tab | Shows |
 |---|---|
 | **Commits** | Every commit on the branch. Click one for only its changes; shift-click selects a contiguous range. |
-| **Files changed** | The file tree with a path filter, and each file's diff in unified or split view |
+| **Files changed** | The file tree with a path filter, and each file's diff in unified or split view, or the Pre-flight checklist |
 
 **⌨️ Keyboard**
 
 | Key | Action |
 |---|---|
 | `j` / `k` | next / previous file |
+| `n` / `p` | next / previous change |
 | `v` | toggle Viewed on the current file |
 | `e` | expand or collapse the current file |
+| `t` | show or hide the file tree |
 | `/` | focus the file filter |
 | `?` | show the shortcut help |
 
@@ -190,6 +206,44 @@ view is unaffected: like GitHub, the three-dot diff starts from the latest merge
 
 **Viewed** collapses a file and counts toward the progress bar. The tick is tied to the file's content, so if a later
 commit changes the file, the tick is cleared and the file shows "changed since viewed".
+
+**Files toolbar** (icons, each with a tooltip): file tree · Unified / Split / Pre-flight · hide whitespace · wrap lines ·
+collapse or expand all · notes · keyboard shortcuts. The `⋯` on a tree row copies the path, shows the diff, opens the
+file in your editor, marks it viewed, or adds a skip rule.
+
+**File list:** above the tree sit the number of files listed, a button that collapses or expands every folder at once,
+and a view menu that chooses how the files are grouped (folder tree, one heading per folder, by status, or flat) and in
+what order (path, most changed, status). Both choices are remembered. The layout is responsive: the list narrows with
+the window, trades the per-file `+/−` counts for longer names when it gets tight, and moves above the diffs on a narrow
+screen.
+
+**From GitHub:** on `github.com/<owner>/<repo>/compare/…` and pull request pages, a **Review locally** pill appears in
+the corner. It finds the local repo whose remote points at that GitHub repo (or, failing that, a folder with the same
+name, which it tells you about) and opens base and compare as local branches, preferring your local copy of the
+branch under review and `origin/<base>` for the base. Anything it can't match is reported in a banner instead of
+guessed.
+
+**Pre-flight** is the third view. Instead of the whole diff it shows only the added lines that trip a check, each
+with two lines of context, files with errors first. The bar on top counts errors, warnings and notes; click a check to
+narrow the list to it, or show the clean files too. `n` / `p` step from finding to finding. Built-in checks:
+
+| Severity | Check |
+|---|---|
+| error | merge conflict markers · likely secrets (private keys, AWS/GitHub/Slack/Stripe tokens, hard-coded passwords) · focused tests (`.only`, `fit`, `fdescribe`) |
+| warning | `debugger` and friends · `console.log` and friends · skipped tests (`.skip`, `xit`) |
+| note | `TODO` / `FIXME` / `XXX` / `HACK` · trailing whitespace |
+
+Code-only checks (debug calls, tests) apply to source files, not to docs or data. Each can be switched off in
+Settings, where you can also add your own regular-expression checks with a severity and try them on a sample line.
+
+**Settings** has a section for each area, with a side navigation and the helper's status (version and git version)
+at the top: project folders, repos, skip rules, pre-flight checks, review defaults (view, whitespace, wrap, tree,
+viewed files), open in editor (VS Code, Cursor, Windsurf, Zed, or any editor through a custom URL template), GitHub
+(switch the in-page button off, or paste a compare / PR link to open it locally), appearance (theme and code size),
+keyboard shortcuts, and data (what's stored, export / import as JSON, clear Viewed ticks or notes, reset).
+
+See [docs/feature-research.md](docs/feature-research.md) for how these compare with GitHub, GitLab, Graphite,
+Reviewable and others.
 
 ### 🚫 Skip rules
 
@@ -290,7 +344,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 | **Host** | `~/.branchlens/host/`, started through `~/.branchlens/launcher.sh` |
 | **Host config** | `~/.branchlens/config.json`: your project folders and the path to `git` |
 | **Host manifest** | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json` |
-| **Review state** | `chrome.storage.local`: viewed ticks, global and repo skip rules, hidden repos, last base/compare per repo, split/unified preference and the cached repo list |
+| **Review state** | `chrome.storage.local`: viewed ticks, private line notes, global and repo skip rules, hidden repos, last base/compare per repo, view preferences (layout, whitespace, wrap, tree, editor, code size, GitHub button), pre-flight checks and the cached repo list. Settings → Data exports and imports them as JSON. |
 | **Your repos** | Read only. BranchLens never reads the working tree, only committed history, and only `git fetch --prune` changes anything (remote refs). |
 
 </details>

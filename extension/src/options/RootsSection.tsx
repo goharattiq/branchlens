@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { hostClient } from '../lib/hostClient';
 import { Icon } from '../ui/Icon';
+import { Section } from './controls';
 import { errorMessage } from './errorMessage';
 
 interface Props {
@@ -57,12 +58,10 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
 
   const message = error ?? scanError;
   return (
-    <section className="options-section">
-      <div className="options-section-header">
-        <h2><Icon name="folder" />Project folders</h2>
-        <p className="muted">Every git repo inside these folders is found automatically (up to 4 levels deep).</p>
-      </div>
-      <div className="options-section-body">
+    <Section
+      id="projects" icon="folder" title="Project folders"
+      description="Every git repo inside these folders is found automatically (up to 4 levels deep)."
+    >
       {roots === null && <p className="muted">Loading…</p>}
       {roots?.length === 0 && <p className="muted">No folders yet. Add the folder that holds your projects.</p>}
       {roots && roots.length > 0 && (
@@ -90,7 +89,6 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
         </button>
       </form>
       {message && <p role="alert" className="notice notice-error">{message}</p>}
-      </div>
-    </section>
+    </Section>
   );
 }

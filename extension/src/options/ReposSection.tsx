@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Repo } from '../../../shared/types';
 import { storage } from '../lib/storage';
-import { Icon } from '../ui/Icon';
+import { Section } from './controls';
 import { errorMessage } from './errorMessage';
 import { useStored } from './useStored';
 
@@ -24,12 +24,11 @@ export function ReposSection({ repos, scanning }: { repos: Repo[]; scanning: boo
 
   const hiddenIds = hidden.value ?? [];
   return (
-    <section className="options-section">
-      <div className="options-section-header">
-        <h2><Icon name="repo" />Repos</h2>
-        <p className="muted">Untick a repo to hide it from the review page.</p>
-      </div>
-      <div className="options-section-body">
+    <Section
+      id="repos" icon="repo" title="Repos"
+      description="Untick a repo to hide it from the review page."
+      aside={repos.length > 0 ? <span className="section-count">{repos.length}</span> : undefined}
+    >
       {repos.length === 0 && (
         <p className="muted">{scanning ? 'Scanning for repositories…' : 'No git repositories found.'}</p>
       )}
@@ -48,7 +47,6 @@ export function ReposSection({ repos, scanning }: { repos: Repo[]; scanning: boo
         ))}
       </ul>
       {(error ?? hidden.error) && <p role="alert" className="notice notice-error">{error ?? hidden.error}</p>}
-      </div>
-    </section>
+    </Section>
   );
 }

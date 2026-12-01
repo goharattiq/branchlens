@@ -139,6 +139,8 @@ describe('versions', () => {
     expect(info.gitVersion).toBe(real);
     const [maj, min] = real.split('.').map(Number);
     expect(info.supportsRemergeDiff).toBe(maj > 2 || (maj === 2 && min >= 36));
+    // The extension offers "Hide whitespace changes" only to a helper that says it honours it.
+    expect(info.supportsIgnoreWhitespace).toBe(true);
   });
 });
 
@@ -240,6 +242,41 @@ describe('fileDiff', () => {
       expect(await code(h.fileDiff({ ...base, allowLarge: true, chunk: pieces.length }))).toBe('BAD_PARAMS');
     }
     expect(sawBackoff).toBe(true);
+  });
+});
+
+describe('fileDiff: ignoreWhitespace', () => {
+  let from: string;
+  let to: string;
+  beforeAll(() => {
+    const { git, write, commit } = repo;
+    const was = git('rev-parse', '--abbrev-ref', 'HEAD').trim();
+    git('checkout', '-q', '-b', 'ws', 'develop');
+    write('ws.js', 'function f() {\nreturn 1;\n}\n');
+    from = commit('ws base');
+    write('ws.js', 'function f() {\n    return 1;\n}\n');
+    write('ws2.js', 'x\n');
+    to = commit('ws reindent');
+    git('checkout', '-q', was); // later suites expect the fixture's own checkout
+  });
+  // Other suites list every branch; the commits stay reachable by SHA for these tests.
+  afterAll(() => { repo.git('branch', '-D', 'ws'); });
+
+  it('shows whitespace changes by default and hides them with -w', async () => {
+    const shown = (await h.fileDiff({ repo: repoId, from, to, path: 'ws.js' })) as FileDiffResult;
+    expect(shown.kind === 'diff' && shown.text.includes('+    return 1;')).toBe(true);
+    const hidden = (await h.fileDiff({ repo: repoId, from, to, path: 'ws.js', ignoreWhitespace: true })) as FileDiffResult;
+    expect(hidden.kind === 'diff' && !hidden.text.includes('@@')).toBe(true);
+  });
+
+  it('caches the two answers separately', async () => {
+    const a = (await h.fileDiff({ repo: repoId, from, to, path: 'ws.js', ignoreWhitespace: true })) as FileDiffResult;
+    const b = (await h.fileDiff({ repo: repoId, from, to, path: 'ws.js' })) as FileDiffResult;
+    expect(a.kind === 'diff' && b.kind === 'diff' && a.text !== b.text).toBe(true);
+  });
+
+  it('rejects a non-boolean flag', async () => {
+    expect(await code(h.fileDiff({ repo: repoId, from, to, path: 'ws.js', ignoreWhitespace: 'yes' }))).toBe('BAD_PARAMS');
   });
 });
 

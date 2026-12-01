@@ -276,19 +276,24 @@ describe('keyboard shortcuts: filter focus and ignored contexts', () => {
 });
 
 describe('keyboard shortcuts: help', () => {
-  it('shows a hint in the toolbar', async () => {
+  it('has a toolbar button that opens the sheet', async () => {
+    const user = userEvent.setup();
     await renderTab();
-    expect(screen.getByText('Press ? for shortcuts')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
+    expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeTruthy();
   });
 
-  it('? opens a dialog listing the six shortcuts; Escape closes it', async () => {
+  it('? opens a dialog listing every shortcut; Escape closes it', async () => {
     const user = userEvent.setup();
     await renderTab();
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.keyboard('?');
     const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
     const rows = within(dialog).getAllByRole('listitem').map((li) => li.textContent);
-    expect(rows).toEqual(['jNext file', 'kPrevious file', 'vToggle viewed', 'eExpand or collapse file', '/Filter files', '?Show shortcuts']);
+    expect(rows).toEqual([
+      'jNext file', 'kPrevious file', 'nNext change', 'pPrevious change', 'vToggle viewed',
+      'eExpand or collapse file', 'tShow or hide the file tree', '/Filter files', '?Show shortcuts',
+    ]);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
   });

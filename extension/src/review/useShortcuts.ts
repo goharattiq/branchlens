@@ -7,6 +7,11 @@ export interface ShortcutHandlers {
   toggleExpanded(): void;
   focusFilter(): void;
   showHelp(): void;
+  /** `n` / `p`: the next / previous block of changed lines, across files. */
+  nextChange?(): void;
+  prevChange?(): void;
+  /** `t`: show or hide the file tree. */
+  toggleTree?(): void;
 }
 
 /** Input types that do not take typed text, so they do not swallow shortcut keys. */
@@ -23,7 +28,7 @@ function isTypingTarget(el: Element | null): boolean {
 }
 
 /**
- * Binds j, k, v, e, / and ? on the document. Ignored while the user is typing (input, textarea, select,
+ * Binds j, k, n, p, v, e, t, / and ? on the document. Ignored while the user is typing (input, textarea, select,
  * contenteditable), when another handler already handled the event, and when ctrl, meta or alt is
  * held; shift is accepted only for `?`.
  */
@@ -42,6 +47,9 @@ export function useShortcuts(handlers: ShortcutHandlers): void {
         case 'k': h.prev(); break;
         case 'v': h.toggleViewed(); break;
         case 'e': h.toggleExpanded(); break;
+        case 'n': if (!h.nextChange) return; h.nextChange(); break;
+        case 'p': if (!h.prevChange) return; h.prevChange(); break;
+        case 't': if (!h.toggleTree) return; h.toggleTree(); break;
         case '/': event.preventDefault(); h.focusFilter(); break;
         case '?': h.showHelp(); break;
         default: return;

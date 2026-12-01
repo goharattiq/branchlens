@@ -4,8 +4,11 @@ import { Icon } from '../ui/Icon';
 export const SHORTCUTS: ReadonlyArray<readonly [key: string, label: string]> = [
   ['j', 'Next file'],
   ['k', 'Previous file'],
+  ['n', 'Next change'],
+  ['p', 'Previous change'],
   ['v', 'Toggle viewed'],
   ['e', 'Expand or collapse file'],
+  ['t', 'Show or hide the file tree'],
   ['/', 'Filter files'],
   ['?', 'Show shortcuts'],
 ];

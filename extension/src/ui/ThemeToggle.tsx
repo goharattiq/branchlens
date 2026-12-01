@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import { useTheme, type Theme } from '../lib/theme';
 import { Icon, type IconName } from './Icon';
+import { tip } from './Tooltip';
 
 const OPTIONS: ReadonlyArray<{ value: Theme; label: string; icon: IconName }> = [
   { value: 'system', label: 'System', icon: 'desktop' },
@@ -34,7 +35,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
         <button
           key={o.value} type="button" role="radio" aria-checked={theme === o.value}
           tabIndex={theme === o.value ? 0 : -1}
-          className="segmented-item" title={`${o.label} theme`}
+          {...tip(`${o.label} theme`, { dir: 'sw', className: 'segmented-item' })}
           aria-label={compact ? `${o.label} theme` : undefined}
           onClick={() => setTheme(o.value)}
         >

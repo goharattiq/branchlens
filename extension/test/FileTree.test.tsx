@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FileChange } from '../../shared/types';
-import { buildTree, filterFiles, FileTree, type TreeNode } from '../src/review/FileTree';
+import { buildNodes, buildTree, dirPaths, filterFiles, FileTree, type TreeNode } from '../src/review/FileTree';
 import { FilesTab } from '../src/review/FilesTab';
 
 const file = (path: string, over: Partial<FileChange> = {}): FileChange => ({
@@ -92,11 +92,13 @@ describe('FileTree', () => {
   it('renders the compacted directory name and collapses on click', async () => {
     const user = userEvent.setup();
     render(<FileTree nodes={buildTree(files)} stateFor={stateFor} activePath={null} onSelect={() => {}} />);
-    expect(screen.getByText('src/api')).toBeTruthy();
+    // The leading folders are dimmed in their own span, so the row is matched by its label.
+    const dir = () => screen.getByRole('button', { name: /^src\/api,/ });
+    expect(dir().textContent).toContain('src/api');
     expect(screen.getByText('users.py')).toBeTruthy();
-    await user.click(screen.getByText('src/api'));
+    await user.click(dir());
     expect(screen.queryByText('users.py')).toBeNull();
-    await user.click(screen.getByText('src/api'));
+    await user.click(dir());
     expect(screen.getByText('users.py')).toBeTruthy();
   });
 
@@ -146,5 +148,92 @@ describe('FileTree in the Files tab', () => {
     const tree = await screen.findByRole('navigation', { name: 'File tree' });
     await user.click(within(tree).getByText('a.ts'));
     expect(screen.getByTestId('card-a.ts')).toBeTruthy();
+  });
+});
+
+describe('buildNodes', () => {
+  const files = [
+    file('src/api/users.py', { additions: 2, deletions: 1 }),
+    file('src/app.ts', { additions: 50, deletions: 40 }),
+    file('README.md', { status: 'A', additions: 10, deletions: 0 }),
+    file('docs/old.md', { status: 'D', additions: 0, deletions: 7 }),
+  ];
+  const names = (nodes: TreeNode[]) => nodes.map((n) => n.name);
+
+  it('groups by folder with one heading per directory and no nesting', () => {
+    const nodes = buildNodes(files, 'folders', 'path');
+    expect(names(nodes)).toEqual(['/', 'docs', 'src', 'src/api']);
+    expect(nodes.every((n) => n.children!.every((c) => c.file))).toBe(true);
+    expect(nodes[0].children!.map((c) => c.file!.path)).toEqual(['README.md']);
+  });
+
+  it('groups by status, in git order, leaving empty groups out', () => {
+    const nodes = buildNodes(files, 'status', 'path');
+    expect(names(nodes)).toEqual(['Added', 'Modified', 'Deleted']);
+    expect(nodes[1].children!.map((c) => c.file!.path)).toEqual(['src/api/users.py', 'src/app.ts']);
+  });
+
+  it('lists every file at the top level when flat', () => {
+    const nodes = buildNodes(files, 'flat', 'path');
+    expect(nodes.map((n) => n.path)).toEqual(['README.md', 'docs/old.md', 'src/api/users.py', 'src/app.ts']);
+    expect(nodes.every((n) => n.file)).toBe(true);
+  });
+
+  it('sorts by churn, biggest first, with directories still above files', () => {
+    const nodes = buildNodes(files, 'tree', 'changes');
+    // src (93 changed lines) before docs (7); files after directories.
+    expect(names(nodes)).toEqual(['src', 'docs', 'README.md']);
+    expect(names(nodes[0].children!)).toEqual(['api', 'app.ts']);
+    expect(names(buildNodes(files, 'flat', 'changes'))).toEqual(['app.ts', 'README.md', 'old.md', 'users.py']);
+  });
+
+  it('sorts a flat list by status: added, modified, renamed, deleted', () => {
+    expect(buildNodes(files, 'flat', 'status').map((n) => n.file!.status)).toEqual(['A', 'M', 'M', 'D']);
+  });
+
+  it('totals the files and the line counts under every directory', () => {
+    const src = buildNodes(files, 'tree', 'path').find((n) => n.name === 'src')!;
+    expect(src.stats).toEqual({ files: 2, additions: 52, deletions: 41 });
+  });
+
+  it('lists every directory path, for collapse-all', () => {
+    expect(dirPaths(buildNodes(files, 'tree', 'path'))).toEqual(['docs', 'src', 'src/api']);
+    expect(dirPaths(buildNodes(files, 'flat', 'path'))).toEqual([]);
+  });
+});
+
+describe('FileTree directory rows', () => {
+  const files = [file('src/a.ts'), file('src/b.ts'), file('docs/x.md')];
+
+  it('shows the file count and marks a directory done once nothing in it is unreviewed', () => {
+    const stateFor = (f: FileChange) => (f.path.startsWith('src/') ? 'viewed' as const : 'unreviewed' as const);
+    render(<FileTree nodes={buildTree(files)} stateFor={stateFor} activePath={null} onSelect={() => {}} />);
+    const src = screen.getByRole('button', { name: /^src, 2 files/ });
+    expect(src.className).toContain('is-done');
+    expect(within(src).getByLabelText('all reviewed')).toBeTruthy();
+    const docs = screen.getByRole('button', { name: /^docs, 1 file/ });
+    expect(docs.className).not.toContain('is-done');
+  });
+
+  it('is controlled when a collapsed set is passed in', async () => {
+    const user = userEvent.setup();
+    const onCollapsedChange = vi.fn();
+    render(
+      <FileTree
+        nodes={buildTree(files)} stateFor={() => 'unreviewed'} activePath={null} onSelect={() => {}}
+        collapsed={new Set(['src'])} onCollapsedChange={onCollapsedChange}
+      />,
+    );
+    expect(screen.queryByText('a.ts')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^docs, 1 file/ }));
+    expect([...onCollapsedChange.mock.calls[0][0]]).toEqual(['src', 'docs']);
+  });
+
+  it('shows a whole path with the file name last when asked for full paths', () => {
+    render(
+      <FileTree nodes={buildNodes(files, 'flat', 'path')} stateFor={() => 'unreviewed'} activePath={null} onSelect={() => {}} fullPaths />,
+    );
+    const row = screen.getByText('x.md').closest('[data-path]') as HTMLElement;
+    expect(row.textContent).toContain('docs/x.md');
   });
 });

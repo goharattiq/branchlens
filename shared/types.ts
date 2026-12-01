@@ -8,7 +8,12 @@ export type MethodName = 'getRoots' | 'addRoot' | 'removeRoot' | 'discoverRepos'
   | 'compareSummary' | 'fileDiff' | 'fileContent' | 'commitRangeSummary' | 'mergeCommitDiff'
   | 'fetch' | 'hostInfo';
 
-export interface Repo { id: string; path: string; root: string; displayName: string; worktrees: string[] }
+/** `remotes` is absent in repos cached by older versions of the extension. */
+export interface Repo {
+  id: string; path: string; root: string; displayName: string; worktrees: string[];
+  /** Remote URLs as configured (`remote.<name>.url`), in git's order. */
+  remotes?: string[];
+}
 export interface Branch { name: string; kind: 'local' | 'remote'; lastCommitTime: number; worktreePath: string | null }
 export interface BranchList { branches: Branch[]; current: string | null; originHead: string | null }
 export type FileStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T';
@@ -25,4 +30,8 @@ export interface FileDiffChunk { text: string; nextChunk: number | null }
 export type FileDiffResult = ({ kind: 'diff' } & FileDiffChunk) | { kind: 'tooLarge'; bytes: number };
 /** `fileContent`: the file's text, or why it can't be shown in full (over ~900 KB is `tooLarge`). */
 export type FileContentResult = { text: string } | { binary: true } | { tooLarge: true };
-export interface HostInfo { version: string; gitVersion: string; supportsRemergeDiff: boolean }
+export interface HostInfo {
+  version: string; gitVersion: string; supportsRemergeDiff: boolean;
+  /** `fileDiff`/`mergeCommitDiff` honour `ignoreWhitespace`; absent from helpers older than the option. */
+  supportsIgnoreWhitespace?: boolean;
+}

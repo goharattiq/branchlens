@@ -84,11 +84,66 @@ const section = (name: string) => screen.getByRole('heading', { name }).closest(
 const rulesSection = () => section('Skip rules');
 const ruleRow = (pattern: string) => within(rulesSection()).getByText(pattern, { selector: 'li code' }).closest('li') as HTMLElement;
 
+/** Renders Settings with every card open; the collapsed defaults have their own tests below. */
 async function renderOptions() {
   render(<Options />);
   await screen.findByText('/Users/me/projects');
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Expand all' }));
   await within(rulesSection()).findByRole('tab', { name: 'alpha' });
 }
+
+/** A card's heading button; the name also carries its aside (a count), so match the start. */
+const cardToggle = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+
+describe('Options: collapsing cards', () => {
+  it('opens only Project folders and Skip rules, and leaves the rest closed', async () => {
+    render(<Options />);
+    await screen.findByText('/Users/me/projects');
+    const open = (name: string) => cardToggle(name).getAttribute('aria-expanded');
+    expect(open('Project folders')).toBe('true');
+    expect(open('Skip rules')).toBe('true');
+    expect(open('Repos')).toBe('false');
+    expect(open('Appearance')).toBe('false');
+    expect(open('Data')).toBe('false');
+    expect(screen.queryByRole('heading', { name: 'Theme' })).toBeNull();
+  });
+
+  it('opens and closes a card from its heading', async () => {
+    const user = userEvent.setup();
+    render(<Options />);
+    await screen.findByText('/Users/me/projects');
+    const heading = cardToggle('Keyboard shortcuts');
+    await user.click(heading);
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+    await user.click(heading);
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('opens a card when its side-navigation link is clicked', async () => {
+    const user = userEvent.setup();
+    render(<Options />);
+    await screen.findByText('/Users/me/projects');
+    await user.click(screen.getByRole('link', { name: 'Pre-flight checks' }));
+    expect(cardToggle('Pre-flight checks').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens and closes every card at once', async () => {
+    const user = userEvent.setup();
+    render(<Options />);
+    await screen.findByText('/Users/me/projects');
+    // One button that names what it will do: expand while any card is closed, else collapse.
+    expect(screen.queryByRole('button', { name: 'Collapse all' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(cardToggle('Data').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Expand all' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(cardToggle('Project folders').getAttribute('aria-expanded')).toBe('false');
+    expect(cardToggle('Skip rules').getAttribute('aria-expanded')).toBe('false');
+    // Opening one card back up still leaves others closed, so the button offers Expand all again.
+    await user.click(cardToggle('Data'));
+    expect(screen.getByRole('button', { name: 'Expand all' })).toBeTruthy();
+  });
+});
 
 describe('Options: Project folders', () => {
   it('shows the roots from getRoots under the exact headings', async () => {
@@ -180,8 +235,10 @@ describe('Options: Repos', () => {
     installChrome({ local: { repoCache: { repos: [alpha], scannedAt: 1 } } });
     setupHost({ discoverRepos: () => new Promise(() => {}) });
     render(<Options />);
-    expect(await within(section('Repos')).findByRole('checkbox', { name: /alpha/ })).toBeTruthy();
-    expect(within(rulesSection()).getByRole('tab', { name: 'alpha' })).toBeTruthy();
+    // Skip rules starts open; Repos is opened from its heading.
+    expect(await within(rulesSection()).findByRole('tab', { name: 'alpha' })).toBeTruthy();
+    await userEvent.setup().click(cardToggle('Repos'));
+    expect(within(section('Repos')).getByRole('checkbox', { name: /alpha/ })).toBeTruthy();
   });
 
   it('reports a failed scan inline', async () => {
@@ -364,5 +421,109 @@ describe('Options: Skip rules (repo tabs)', () => {
       await (globalThis as any).chrome.storage.local.set({ rulesRepo: { [alpha.id]: ['gen/**'] } });
     });
     expect(ruleRow('gen/**')).toBeTruthy();
+  });
+});
+
+describe('Options: layout', () => {
+  it('lists every section in the side navigation and shows the helper status', async () => {
+    setupHost({ hostInfo: () => ({ version: '0.2.0', gitVersion: '2.50.1', supportsRemergeDiff: true }) });
+    await renderOptions();
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Project folders', 'Repos', 'Skip rules', 'Pre-flight checks', 'Review defaults',
+      'Open in editor', 'GitHub', 'Appearance', 'Keyboard shortcuts', 'Data',
+    ]);
+    for (const a of within(nav).getAllByRole('link')) {
+      expect(document.getElementById(a.getAttribute('href')!.slice(1))).toBeTruthy();
+    }
+    expect(await screen.findByText('Helper 0.2.0 · git 2.50.1')).toBeTruthy();
+  });
+
+  it('says when the helper cannot be reached', async () => {
+    await renderOptions();
+    expect(await screen.findByText('Git helper not reachable')).toBeTruthy();
+  });
+});
+
+describe('Options: pre-flight checks', () => {
+  it('switching a built-in check off stores it as disabled', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    const box = within(section('Pre-flight checks')).getByRole('switch', { name: /Debug logging/ });
+    expect(box.getAttribute('aria-checked')).toBe('true');
+    await user.click(box);
+    await waitFor(() => expect(local.preflight).toEqual({ disabled: ['console'], custom: [] }));
+    expect(box.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('adds a custom check, explains an invalid pattern, and tries a sample line', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    const s = section('Pre-flight checks');
+    await user.type(within(s).getByRole('textbox', { name: 'Name' }), 'Localhost');
+    const pattern = within(s).getByRole('textbox', { name: 'Pattern (regular expression)' });
+    await user.type(pattern, 'localhost:(');
+    expect(within(s).getByRole('alert').textContent).toMatch(/Unterminated group|unterminated/i);
+    expect((within(s).getByRole('button', { name: 'Add check' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.clear(pattern);
+    await user.type(pattern, 'localhost:\\d+');
+    await user.type(within(s).getByRole('textbox', { name: 'Try a line' }), 'fetch("http://localhost:3000")');
+    expect(s.querySelector('.try-result mark')?.textContent).toBe('localhost:3000');
+    await user.click(within(s).getByRole('radio', { name: 'Error' }));
+    await user.click(within(s).getByRole('button', { name: 'Add check' }));
+    await waitFor(() => expect((local.preflight as any)?.custom).toHaveLength(1));
+    expect((local.preflight as any).custom[0]).toMatchObject({ label: 'Localhost', pattern: 'localhost:\\d+', severity: 'error' });
+    await user.click(within(s).getByRole('button', { name: 'Delete Localhost' }));
+    await waitFor(() => expect((local.preflight as any).custom).toEqual([]));
+  });
+});
+
+describe('Options: preferences', () => {
+  it('review defaults, editor and GitHub settings write prefs', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    await user.click(within(section('Review defaults')).getByRole('radio', { name: 'Pre-flight' }));
+    await user.click(within(section('Review defaults')).getByRole('switch', { name: 'Hide whitespace changes' }));
+    await user.click(within(section('GitHub')).getByRole('switch', { name: /Review locally/ }));
+    await waitFor(() => expect(local.prefs).toMatchObject({ diffMode: 'preflight', ignoreWhitespace: true, githubButton: false }));
+  });
+
+  it('a custom editor template is checked before it is used', async () => {
+    const user = userEvent.setup();
+    await renderOptions();
+    const s = section('Open in editor');
+    await user.click(within(s).getByRole('radio', { name: 'Custom' }));
+    const input = within(s).getByRole('textbox', { name: 'URL template' });
+    await user.type(input, 'javascript:alert(1){path}');
+    expect(within(s).getByRole('alert').textContent).toContain("can't open an editor");
+    await user.click(within(s).getByRole('button', { name: 'JetBrains IDEs' }));
+    await waitFor(() => expect((local.prefs as any).editorTemplate).toBe('idea://open?file={path}&line={line}'));
+    expect(within(s).getByText(/idea:\/\/open\?file=\/Users\/you\/projects\/app\/src\/app\.ts&line=42/)).toBeTruthy();
+  });
+
+  it('recognises a pasted GitHub link and says which local repo it matches', async () => {
+    const user = userEvent.setup();
+    setupHost({ discoverRepos: () => [{ ...alpha, remotes: ['git@github.com:acme/alpha.git'] }, beta] });
+    await renderOptions();
+    const s = section('GitHub');
+    await user.type(within(s).getByRole('textbox', { name: 'GitHub link' }), 'https://github.com/acme/alpha/compare/main...topic');
+    await waitFor(() => expect(within(s).getByRole('status').textContent).toContain('main…topic'));
+    expect(within(s).getByRole('status').textContent).toContain('alpha');
+    expect((within(s).getByRole('button', { name: 'Open locally' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('Options: data', () => {
+  it('counts what is stored and clears Viewed ticks after confirming', async () => {
+    installChrome({ local: { viewed: { a: '1', b: '2' }, notes: { k: [{ id: 'n' }] } } });
+    const user = userEvent.setup();
+    await renderOptions();
+    const s = section('Data');
+    await waitFor(() => expect(within(s).getByText('Viewed ticks').nextElementSibling?.textContent).toBe('2'));
+    await user.click(within(s).getAllByRole('button', { name: 'Clear' })[0]);
+    expect(within(s).getByRole('alertdialog').textContent).toContain('Clear 2 Viewed ticks');
+    await user.click(within(s).getByRole('button', { name: 'Clear ticks' }));
+    await waitFor(() => expect(local.viewed).toEqual({}));
+    expect(local.notes).toEqual({ k: [{ id: 'n' }] });
   });
 });

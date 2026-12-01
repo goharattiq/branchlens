@@ -6,7 +6,7 @@
     "test": "vitest run",
     "build:host": "tsc -p host",
     "typecheck": "tsc -p host --noEmit && tsc -p extension --noEmit",
-    "build:ext": "vite build --config extension/vite.config.mts",
+    "build:ext": "vite build --config extension/vite.config.mts && vite build --config extension/vite.content.config.mts",
     "build": "npm run build:host && npm run build:ext",
     "test:install": "bash install/test-install.sh",
     "test:e2e": "node scripts/e2e.mjs",
