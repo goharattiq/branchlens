@@ -3,8 +3,8 @@ import type { Repo } from '../../../shared/types';
 import { setRepoRules } from '../lib/ruleStore';
 import { countMatches, DEFAULT_GLOBAL_RULES } from '../lib/rules';
 import { storage } from '../lib/storage';
-import { Icon } from '../ui/Icon';
 import { onTabListKeyDown } from '../ui/tabs';
+import { Section } from './controls';
 import { errorMessage } from './errorMessage';
 import { RuleList } from './RuleList';
 import { useCurrentFiles } from './useCurrentFiles';
@@ -52,16 +52,16 @@ export function RulesSection({ repos }: { repos: Repo[] }) {
   };
 
   return (
-    <section className="options-section">
-      <div className="options-section-header">
-        <h2><Icon name="skip" />Skip rules</h2>
-        <p className="muted">
+    <Section
+      id="skip" icon="skip" title="Skip rules"
+      description={(
+        <>
           Files matching a rule are collapsed and left out of Viewed progress. Patterns work like .gitignore
           lines, e.g. <code>dist/</code>, <code>**/*.min.js</code> or <code>migrations/**</code>.
           Global rules apply to every repo.
-        </p>
-      </div>
-      <div className="options-section-body">
+        </>
+      )}
+    >
       <div className="options-tabs" role="tablist" aria-label="Rule scope" onKeyDown={onTabListKeyDown}>
         <button
           type="button" role="tab" className="options-tab" aria-selected={repoId === null}
@@ -91,7 +91,6 @@ export function RulesSection({ repos }: { repos: Repo[] }) {
         </p>
       )}
       {restoreError && <p role="alert" className="notice notice-error">{restoreError}</p>}
-      </div>
-    </section>
+    </Section>
   );
 }
