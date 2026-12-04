@@ -4,6 +4,7 @@ import { relativeTime } from '../lib/time';
 import type { UrlState } from '../lib/urlState';
 import { Icon, Logo, type IconName } from '../ui/Icon';
 import { onTabListKeyDown } from '../ui/tabs';
+import { CopyButton } from '../ui/CopyButton';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { tip } from '../ui/Tooltip';
 import { GithubLink } from './GithubLink';
@@ -105,6 +106,7 @@ export function Header(p: HeaderProps) {
             getKey={branchKey} getLabel={branchLabel} getHint={branchHint}
             recentKeys={p.recent} onChange={p.onBase}
           />
+          {p.base && <CopyButton text={p.base} label="Copy base branch name" className="copy-button header-copy" />}
           <span className="header-arrow" aria-hidden="true"><Icon name="arrowLeft" /></span>
           <Picker
             label="Compare" title="Choose a branch to review" icon="branch" prefix="compare:" mono
@@ -112,6 +114,9 @@ export function Header(p: HeaderProps) {
             getKey={branchKey} getLabel={branchLabel} getHint={branchHint}
             recentKeys={p.recent} onChange={p.onCompare}
           />
+          {p.compare && p.compare !== DETACHED && (
+            <CopyButton text={p.compare} label="Copy compare branch name" className="copy-button header-copy" />
+          )}
         </span>
         <span className="header-spacer" />
         {p.summary && (
