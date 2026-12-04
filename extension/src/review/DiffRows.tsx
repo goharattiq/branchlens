@@ -13,6 +13,14 @@ import { ExpandControl } from './ExpandControl';
 const UNIFIED_COLS = ['diff-col-num', 'diff-col-num', 'diff-col-code'];
 const SPLIT_COLS = ['diff-col-num', 'diff-col-code', 'diff-col-num', 'diff-col-code'];
 const MARK = { ctx: ' ', add: '+', del: '-' } as const;
+const TAB_SIZE = 8; // the browser's default tab-size, which the diff table keeps
+
+/** Columns a line takes in a monospace font, with tabs expanded to the next tab stop. */
+export function displayWidth(text: string): number {
+  let col = 0;
+  for (const ch of text) col = ch === '\t' ? col + TAB_SIZE - (col % TAB_SIZE) : col + 1;
+  return col;
+}
 
 /**
  * One line of code. Highlighted HTML comes only from highlight.js (which escapes its input) or from
@@ -216,11 +224,24 @@ export function DiffRows({ items, mode, lang, onExpand, onRetry, marks, notes, f
     return out;
   };
 
+  // Split, unwrapped: both code columns are as wide as the longest line on either side, so the two
+  // halves stay equal and the card scrolls sideways as one instead of the left side crowding out the right.
+  const splitCh = useMemo(() => {
+    if (layout !== 'split') return 0;
+    let max = 0;
+    for (const it of items) {
+      if (it.kind !== 'pair') continue;
+      for (const l of [it.left, it.right]) if (l) max = Math.max(max, displayWidth(l.text));
+    }
+    return max;
+  }, [items, layout]);
+
   let prevChanged = false;
   return (
     <table
       className={`diff-table ${layout === 'split' ? 'diff-split' : 'diff-unified'}${mode === 'preflight' ? ' diff-preflight' : ''}`}
       data-mode={mode}
+      style={layout === 'split' ? ({ '--split-ch': splitCh } as React.CSSProperties) : undefined}
     >
       {/* table-layout: fixed sizes columns from <col> or the first row only, and the first row is a colSpan header. */}
       <colgroup>

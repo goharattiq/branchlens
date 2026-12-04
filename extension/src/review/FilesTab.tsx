@@ -10,7 +10,7 @@ import { storage } from '../lib/storage';
 import { markViewed, progress, unmarkViewed, viewedKey, viewedStateFor, type ViewedState } from '../lib/viewed';
 import { DiffCard } from './DiffCard';
 import { FileMenu } from './FileMenu';
-import { buildNodes, dirPaths, FileTree, filterFiles, type TreeFileState } from './FileTree';
+import { buildNodes, dirPaths, FileTree, filesUnder, filterFiles, type TreeFileState } from './FileTree';
 import { TreeOptions } from './TreeOptions';
 import type { Progress } from './Header';
 import { Blankslate } from '../ui/Blankslate';
@@ -108,10 +108,11 @@ export function FilesTab(props: FilesTabProps) {
   }, [ready, prog.viewed, prog.total]);
 
   const matching = useMemo(() => filterFiles(files, query), [files, query]);
-  const listed = useMemo(
-    () => (prefs.hideViewed ? matching.filter((f) => viewedOf(f) !== 'viewed') : matching),
-    [matching, prefs.hideViewed, viewedOf],
-  );
+  // In the sidebar's order (grouping and sort included), so the cards read top to bottom like the tree.
+  const listed = useMemo(() => {
+    const shown = prefs.hideViewed ? matching.filter((f) => viewedOf(f) !== 'viewed') : matching;
+    return buildNodes(shown, prefs.treeGroup, prefs.treeSort).flatMap(filesUnder);
+  }, [matching, prefs.hideViewed, prefs.treeGroup, prefs.treeSort, viewedOf]);
   const hiddenViewed = matching.length - listed.length;
 
   // An older helper ignores `ignoreWhitespace`; the toggle is then off rather than claiming to work.

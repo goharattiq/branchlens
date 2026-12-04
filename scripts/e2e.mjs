@@ -379,8 +379,8 @@ try {
 
   await check('11. j / k / v keyboard shortcuts work', async () => {
     await open('?tab=files');
-    const first = 'conflict.txt';
-    const second = (await page.locator('.diff-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-path'))))[1];
+    // Cards follow the tree's order (folders first), so read the first two from the page.
+    const [first, second] = await page.locator('.diff-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-path')));
     await page.locator('body').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('j');
     await page.waitForFunction((p) => document.querySelector('.diff-card[aria-current="true"]')?.getAttribute('data-path') === p, first);
@@ -390,9 +390,9 @@ try {
     await page.waitForFunction((p) => document.querySelector('.diff-card[aria-current="true"]')?.getAttribute('data-path') === p, first);
     expect(!(await viewedBox(first).isChecked()), 'precondition: not viewed');
     await page.keyboard.press('v');
-    await page.waitForFunction((p) => document.querySelector(`.diff-card[data-path="${p}"] input[type=checkbox]`).checked, first);
+    await page.waitForFunction((p) => document.querySelector(`.diff-card[data-path="${CSS.escape(p)}"] input[type=checkbox]`).checked, first);
     await page.keyboard.press('v');
-    await page.waitForFunction((p) => !document.querySelector(`.diff-card[data-path="${p}"] input[type=checkbox]`).checked, first);
+    await page.waitForFunction((p) => !document.querySelector(`.diff-card[data-path="${CSS.escape(p)}"] input[type=checkbox]`).checked, first);
   });
 
   // Clicks Fetch and waits for the whole busy cycle: the label goes to "Fetching…" (button disabled) and back.

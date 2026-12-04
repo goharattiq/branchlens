@@ -707,8 +707,10 @@ h1.blankslate-title { font-size: 24px; }
 }
 .diff-card-header {
   position: sticky;
-  top: 0;
+  /* .files-scroll has 2px of top padding; sticking inside it would leave a strip of code showing above. */
+  top: -2px;
   z-index: 5;
+  container-type: scroll-state;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -720,6 +722,10 @@ h1.blankslate-title { font-size: 24px; }
 .diff-card[data-expanded="true"] .diff-card-header {
   border-bottom: 1px solid var(--borderColor-default);
   border-radius: 5px 5px 0 0;
+}
+/* Stuck to the top, the card's rounded corner has scrolled away: square the header so no code shows at its corners. */
+@container scroll-state(stuck: top) {
+  .diff-card-header::before { content: ""; position: absolute; inset: 0; z-index: -1; background: inherit; }
 }
 .diff-card-toggle {
   min-width: 0;
@@ -1190,6 +1196,11 @@ h1.blankslate-title { font-size: 24px; }
 .diff-card.is-nowrap .diff-body { overflow-x: auto; }
 .diff-card.is-nowrap .diff-table { width: max-content; min-width: 100%; table-layout: auto; }
 .diff-card.is-nowrap .diff-code { white-space: pre; overflow-wrap: normal; }
+/* Split: two equal halves sized to the longest line (--split-ch, set by DiffRows), not to the left side's content. */
+.diff-card.is-nowrap .diff-table.diff-split {
+  table-layout: fixed;
+  width: max(100%, calc(2 * (50px + 21px + (var(--split-ch, 0) + 2) * 1ch)));
+}
 
 /* Word marks inside changed lines. */
 mark.diff-word { color: inherit; border-radius: 2px; padding: 1px 0; }
