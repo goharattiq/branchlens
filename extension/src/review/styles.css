@@ -1196,6 +1196,11 @@ h1.blankslate-title { font-size: 24px; }
 .diff-card.is-nowrap .diff-body { overflow-x: auto; }
 .diff-card.is-nowrap .diff-table { width: max-content; min-width: 100%; table-layout: auto; }
 .diff-card.is-nowrap .diff-code { white-space: pre; overflow-wrap: normal; }
+/* Split: two equal halves sized to the longest line (--split-ch, set by DiffRows), not to the left side's content. */
+.diff-card.is-nowrap .diff-table.diff-split {
+  table-layout: fixed;
+  width: max(100%, calc(2 * (50px + 21px + (var(--split-ch, 0) + 2) * 1ch)));
+}
 
 /* Word marks inside changed lines. */
 mark.diff-word { color: inherit; border-radius: 2px; padding: 1px 0; }
