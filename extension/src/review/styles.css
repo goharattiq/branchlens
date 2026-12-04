@@ -707,8 +707,10 @@ h1.blankslate-title { font-size: 24px; }
 }
 .diff-card-header {
   position: sticky;
-  top: 0;
+  /* .files-scroll has 2px of top padding; sticking inside it would leave a strip of code showing above. */
+  top: -2px;
   z-index: 5;
+  container-type: scroll-state;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -720,6 +722,10 @@ h1.blankslate-title { font-size: 24px; }
 .diff-card[data-expanded="true"] .diff-card-header {
   border-bottom: 1px solid var(--borderColor-default);
   border-radius: 5px 5px 0 0;
+}
+/* Stuck to the top, the card's rounded corner has scrolled away: square the header so no code shows at its corners. */
+@container scroll-state(stuck: top) {
+  .diff-card-header::before { content: ""; position: absolute; inset: 0; z-index: -1; background: inherit; }
 }
 .diff-card-toggle {
   min-width: 0;
