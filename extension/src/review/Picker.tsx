@@ -84,9 +84,24 @@ export function Picker<T>(props: PickerProps<T>) {
     }
   };
 
+  // A long name is cut short with an ellipsis; the bubble then shows it whole instead of the title.
+  const valueRef = useRef<HTMLSpanElement>(null);
+  const [trimmed, setTrimmed] = useState(false);
+  useEffect(() => {
+    const el = valueRef.current;
+    if (!el) return;
+    const check = () => setTrimmed(el.scrollWidth > el.clientWidth);
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [buttonText]);
+
   const activeId = visible[active] ? `${listId}-${active}` : undefined;
   // While the menu is open, its own heading says the same thing, so the bubble would only be noise.
-  const buttonTip = title && !open ? tip(title, { dir: 'se', className: 'picker-button' }) : { className: 'picker-button' };
+  const tipText = trimmed ? buttonText : title;
+  const buttonTip = tipText && !open ? tip(tipText, { dir: 'se', className: 'picker-button' }) : { className: 'picker-button' };
 
   return (
     <div className={`picker${mono ? ' picker-mono' : ''}`} ref={root}>
@@ -98,7 +113,7 @@ export function Picker<T>(props: PickerProps<T>) {
       >
         {icon && <Icon name={icon} className="picker-icon" />}
         {prefix && <span className="picker-prefix">{prefix}</span>}
-        <span className="picker-value">{buttonText}</span>
+        <span className="picker-value" ref={valueRef}>{buttonText}</span>
         <Icon name="chevronDown" size={12} className="picker-caret" />
       </button>
       {open && (

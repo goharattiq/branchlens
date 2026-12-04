@@ -38,6 +38,24 @@ describe('Picker', () => {
     expect(screen.getByRole('button', { name: /Thing/ }).textContent).toContain('beta');
   });
 
+  it('shows the title as the tooltip while the label fits', () => {
+    setup({ value: 'b', title: 'Choose a thing' });
+    expect(screen.getByRole('button', { name: /Thing/ }).getAttribute('data-tooltip')).toBe('Choose a thing');
+  });
+
+  it('shows the whole label as the tooltip when the button cuts it short', () => {
+    // jsdom has no layout: report the value span as wider than the room it has.
+    const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400);
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(200);
+    try {
+      setup({ value: 'b', title: 'Choose a thing' });
+      expect(screen.getByRole('button', { name: /Thing/ }).getAttribute('data-tooltip')).toBe('beta');
+    } finally {
+      sw.mockRestore();
+      cw.mockRestore();
+    }
+  });
+
   it('lists items with hints and picks one on click', async () => {
     const { onChange, user } = setup();
     await user.click(screen.getByRole('button', { name: /Thing/ }));
