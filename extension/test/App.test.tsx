@@ -162,6 +162,22 @@ describe('App: setup screens', () => {
     expect(await screen.findByText(/No git repositories found/)).toBeTruthy();
   });
 
+  it('completes the first-run folder with the helper and adds the highlighted suggestion', async () => {
+    handlers.getRoots = () => [];
+    handlers.addRoot = () => ['/Users/me/projects'];
+    handlers.discoverRepos = () => [];
+    handlers.hostInfo = () => ({ version: '0.3.0', gitVersion: '2.50.1', supportsListDirs: true });
+    handlers.listDirs = () => ({ dirs: ['/Users/me/projects'], home: '/Users/me' });
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByText('Add your projects folder')).toBeTruthy();
+    await user.type(await screen.findByRole('combobox', { name: 'Projects folder path' }), '~/pro');
+    await screen.findByRole('option', { name: '~/projects' });
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => expect(calls('addRoot')).toEqual([['addRoot', { path: '~/projects' }]]));
+    await waitFor(() => expect(calls('discoverRepos').length).toBeGreaterThan(0));
+  });
+
   it('shows the host error when adding the folder fails', async () => {
     handlers.getRoots = () => [];
     handlers.addRoot = () => { throw new RpcError('BAD_PARAMS', 'Not a directory: /nope'); };

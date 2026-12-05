@@ -62,3 +62,22 @@ export function useWorktreesSupport(): boolean | null {
   }, []);
   return ok;
 }
+
+/**
+ * True only for a helper that answered and says it has `listDirs` (folder-path autocomplete). An
+ * unreachable or older helper counts as NOT supporting it: the folder field stays a plain text box.
+ */
+export function supportsListDirs(i: Partial<HostInfo> | null | undefined): boolean {
+  return i?.supportsListDirs === true;
+}
+
+/** False until the helper has answered, and for one that can't list folders. */
+export function useListDirsSupported(): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void loadHostInfo().then((i) => { if (alive) setOk(supportsListDirs(i)); });
+    return () => { alive = false; };
+  }, []);
+  return ok;
+}

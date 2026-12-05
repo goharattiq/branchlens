@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { hostClient } from '../lib/hostClient';
+import { FolderPathInput } from '../ui/FolderPathInput';
 import { Icon } from '../ui/Icon';
 import { Section } from './controls';
 import { errorMessage } from './errorMessage';
@@ -42,10 +43,9 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
     return true;
   };
 
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const target = path.trim();
-    if (!target) return;
+  const add = async (typed: string) => {
+    const target = typed.trim();
+    if (!target || busy) return;
     if (await change('addRoot', target)) setPath('');
   };
 
@@ -78,10 +78,10 @@ export function RootsSection({ scanning, scanError, onRescan }: Props) {
           ))}
         </ul>
       )}
-      <form className="options-form" onSubmit={(e) => void add(e)}>
-        <input
-          type="text" className="text-input options-grow" aria-label="Folder path" placeholder="~/projects"
-          value={path} onChange={(e) => setPath(e.target.value)}
+      <form className="options-form" onSubmit={(e) => { e.preventDefault(); void add(path); }}>
+        <FolderPathInput
+          value={path} onChange={setPath} onSubmit={(v) => void add(v)}
+          ariaLabel="Folder path" placeholder="~/projects"
         />
         <button type="submit" className="button primary" disabled={busy || !path.trim()}>Add</button>
         <button type="button" className="button" disabled={busy || scanning} onClick={() => void rescan()}>

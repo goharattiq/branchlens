@@ -3,6 +3,7 @@ import type { Repo } from '../../../shared/types';
 import { hostClient } from '../lib/hostClient';
 import { storage } from '../lib/storage';
 import { Blankslate } from '../ui/Blankslate';
+import { FolderPathInput } from '../ui/FolderPathInput';
 import { Icon } from '../ui/Icon';
 
 export function ConnectingScreen() {
@@ -50,13 +51,13 @@ export function AddRootScreen({ onAdded }: { onAdded(roots: string[]): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!path.trim() || busy) return;
+  const submit = async (typed: string) => {
+    const target = typed.trim();
+    if (!target || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const roots = await hostClient.call<string[]>('addRoot', { path: path.trim() });
+      const roots = await hostClient.call<string[]>('addRoot', { path: target });
       const repos = await hostClient.call<Repo[]>('discoverRepos');
       await storage.set('repoCache', { repos, scannedAt: Date.now() });
       onAdded(roots);
@@ -69,10 +70,10 @@ export function AddRootScreen({ onAdded }: { onAdded(roots: string[]): void }) {
   return (
     <Blankslate illustration="folder" title="Add your projects folder" headingLevel={1} spacious>
       <p>Every git repository inside it (up to four levels deep) will be found automatically.</p>
-      <form onSubmit={submit} className="root-form">
-        <input
-          className="text-input" aria-label="Projects folder path" placeholder="~/projects"
-          value={path} onChange={(e) => setPath(e.target.value)}
+      <form onSubmit={(e) => { e.preventDefault(); void submit(path); }} className="root-form">
+        <FolderPathInput
+          value={path} onChange={setPath} onSubmit={(v) => void submit(v)}
+          ariaLabel="Projects folder path" placeholder="~/projects"
         />
         <button type="submit" className="button primary" disabled={busy || !path.trim()}>
           {busy ? 'Scanning…' : 'Add folder'}
