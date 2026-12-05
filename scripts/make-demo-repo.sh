@@ -7,7 +7,8 @@
 #   - on feature: a rename (old-name.txt -> new-name.txt), a binary file, a changed lockfile,
 #     a unicode path (`dir with space/ünï "q".txt`)
 #   - develop moved on too, and was merged into feature with a hand-resolved conflict in conflict.txt
-#   - a linked worktree at demo/.claude/worktrees/wt1 (branch wt1)
+#   - a linked worktree at demo/.claude/worktrees/wt1 (branch wt1, cut from feature) with two uncommitted
+#     changes: an edit to src/app.js and a new file, scratch.txt
 # Add TARGET_DIR as a project folder in the extension.
 set -euo pipefail
 
@@ -81,7 +82,11 @@ c "Export c from app.js"
 # ---- linked worktree inside the repo (must fold into this repo, not appear separately) -----
 mkdir -p .claude/worktrees
 echo ".claude/" >> .git/info/exclude
-git worktree add -q -b wt1 .claude/worktrees/wt1 develop
+git worktree add -q -b wt1 .claude/worktrees/wt1 feature
+
+# ---- the worktree has work in progress: one edit to a file the branch changed, one new file -----
+printf '// wip: cache the exports\n' >> .claude/worktrees/wt1/src/app.js
+printf 'scratch notes\n' > .claude/worktrees/wt1/scratch.txt
 
 echo "Demo repo created at $REPO (checked out: feature, base: develop)."
 echo "Add \"$TARGET\" as a project folder in BranchLens."

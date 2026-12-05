@@ -44,7 +44,8 @@ It's a local git diff viewer and code review tool: compare two branches, step th
 `console.log`, `.only` tests, conflict markers and leaked secrets with pre-push checks, all without pushing.
 
 Nothing needs to be pushed, and nothing is ever written to your repository. The one exception is the **Fetch**
-button, which runs `git fetch --prune` when you press it.
+button, which runs `git fetch --prune` when you press it. If you opt in to a worktree's uncommitted changes, they are
+read from disk, never written, and no tool your repo configures (hooks, filters, fsmonitor) is run.
 
 It works through a small native messaging host (Node.js) that runs your real `git`, so the diffs match what GitHub
 will show: the branch diff is always three-dot (`base...compare`) with rename detection on.
@@ -72,7 +73,7 @@ The UI follows GitHub's Primer design language and your system theme, with a Sys
 </tr>
 <tr>
 <td><img src="docs/screenshots/picker-dark.png" alt="Searchable branch picker" /><br/><sub><b>Branch picker</b></sub></td>
-<td></td>
+<td><img src="docs/screenshots/worktrees-dark.png" alt="Worktrees overview: each working copy with its branch, path, ahead and behind counts, changed files and age" /><br/><sub><b>Worktrees</b></sub></td>
 </tr>
 </table>
 
@@ -92,6 +93,7 @@ The UI follows GitHub's Primer design language and your system theme, with a Sys
 | 🛡️ **Pre-flight view** | Checks every line your branch adds for what a reviewer would flag — `console.log`, `debugger`, `.only` / `.skip` tests, conflict markers, likely secrets, TODOs — and lists only those, worst first, with a summary you can filter. Add your own patterns in Settings. |
 | 🧹 **Hide whitespace & wrap** | `git diff -w` at the flick of a toggle, soft wrap on or off, hide viewed files, collapse or expand everything. All saved. |
 | 📝 **Private notes** | Leave yourself a note on any line; copy them all as a Markdown checklist for your PR description. They never leave your browser. |
+| 🌳 **Worktrees** | One button lists every working copy of the repo: its branch, path, how far it is ahead of or behind the base, how many files are changed and how old the last commit is. Click a row to review that branch. When a worktree has uncommitted changes, opt in to see them in the Files tab: edits, new files and files you reverted are labelled, and a switch on each card narrows it to just the uncommitted part. Off by default; read from disk, never written. |
 | 🖊️ **Open in editor** | Jump from a diff to the file in VS Code or Cursor (from the branch's own worktree when it has one). |
 | 🐙 **From GitHub** | On a github.com compare or pull request page, a **Review locally** pill opens the same comparison against your checkout. |
 | ✅ **Viewed ticks** | Collapse a file and fill the progress bar. If a later commit changes the file, the tick clears and it shows "changed since viewed". |
@@ -179,7 +181,7 @@ The toolbar icon opens the Review tab, or focuses it if it's already open.
 
 | Control | Does |
 |---|---|
-| **Repo** | Every git repo under your project folders. Linked worktrees are folded into their repo. |
+| **Repo** | Every git repo under your project folders. Linked worktrees are folded into their repo (the **Worktrees** button lists them), and their uncommitted changes are read from disk, never written. |
 | **Base** | Defaults to `origin/HEAD`'s target, falling back to `origin/main`, `origin/master`, `main`, `master`, `develop` |
 | **Compare** | Defaults to the branch checked out in the main working copy |
 | **Fetch** (download icon) | `git fetch --prune` for this repo, then refresh. On failure, git's error is shown and you keep the refs you have. |
@@ -355,7 +357,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 | **Host config** | `~/.branchlens/config.json`: your project folders and the path to `git` |
 | **Host manifest** | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json` |
 | **Review state** | `chrome.storage.local`: viewed ticks, private line notes, global and repo skip rules, hidden repos, last base/compare per repo, view preferences (layout, whitespace, wrap, tree, editor, code size, GitHub button), pre-flight checks and the cached repo list. Settings → Data exports and imports them as JSON. |
-| **Your repos** | Read only. BranchLens never reads the working tree, only committed history, and only `git fetch --prune` changes anything (remote refs). |
+| **Your repos** | Read only. BranchLens reads committed history; a worktree's uncommitted files are read from disk only when you include them, and never written. No tool your repo configures is run, and only `git fetch --prune` changes anything (remote refs). |
 
 </details>
 
@@ -372,7 +374,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 - 🔎 **Validate before use.** Refs are checked before git sees them, and file paths always go after `--`.
 - 📦 **Stay under 1 MB.** Chrome drops any native message over 1 MB, so the file list and each file's diff are fetched separately, and a very large diff waits for a "load anyway".
 - 🔀 **Merges aren't yours.** A merge commit is never diffed against its first parent, and commit ranges never include one.
-- 🔒 **Read-only by default.** Only the Fetch button may change anything, and it never runs on its own.
+- 🔒 **Read-only by default.** Only the Fetch button may change anything, and it never runs on its own. Uncommitted changes are read from disk only when you include them, and git is told not to refresh the index or run your repo's filters and fsmonitor.
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 

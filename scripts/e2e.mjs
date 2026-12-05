@@ -1000,6 +1000,46 @@ try {
     expectEq(await page.getByRole('button', { name: /^Notes/ }).count(), 0, 'notes button in a commit view');
   });
 
+  await check('34. worktrees: overview row, include uncommitted changes, show only uncommitted', async () => {
+    await open('?tab=files');
+    await chooseFromPicker('Repo', 'demo');
+    await page.waitForFunction(() => document.querySelector('.picker-button[aria-label^="Repo:"]')?.getAttribute('aria-label') === 'Repo: demo');
+    await chooseFromPicker('Base', 'develop');
+    await chooseFromPicker('Compare', 'feature');
+    await waitLoaded();
+    const wtPath = join(demo, '.claude', 'worktrees', 'wt1');
+    await page.getByRole('button', { name: /^Worktrees \(\d+\)$/ }).click();
+    const panel = page.getByRole('dialog', { name: 'Worktrees' });
+    const row = panel.getByRole('button', { name: 'Review wt1' });
+    await row.waitFor();
+    const rowText = await row.textContent();
+    expect(rowText.includes('✎ 2'), `wt1 row should show "✎ 2", got: ${rowText}`);
+    expect(rowText.includes(wtPath), `wt1 row should show its full path, got: ${rowText}`);
+    await row.click();
+    await page.waitForFunction(() => document.querySelector('.picker-button[aria-label^="Compare:"]')?.getAttribute('aria-label') === 'Compare: wt1');
+    await waitLoaded();
+    const banner = page.locator('.uncommitted-banner');
+    await banner.waitFor();
+    expect((await banner.textContent()).includes(`2 files in ${wtPath} have uncommitted changes.`), `banner text: ${await banner.textContent()}`);
+    await banner.getByRole('button', { name: 'Include them' }).click();
+    await banner.getByText('Uncommitted changes included').waitFor();
+    const modified = card('src/app.js');
+    const untracked = card('scratch.txt');
+    await modified.locator('.card-tag-uncommitted', { hasText: 'Uncommitted' }).waitFor();
+    await untracked.locator('.card-tag-uncommitted', { hasText: 'Untracked' }).waitFor();
+    const changed = (c) => c.locator('.diff-row.add, .diff-row.del').count();
+    await modified.locator('.diff-row.add').first().waitFor();
+    const before = await changed(modified);
+    await modified.getByRole('switch', { name: 'Show only uncommitted' }).check();
+    await page.waitForFunction(({ sel, n }) => document.querySelectorAll(sel).length > 0
+      && document.querySelectorAll(sel).length < n, { sel: '.diff-card[data-path="src/app.js"] .diff-row.add, .diff-card[data-path="src/app.js"] .diff-row.del', n: before });
+    const after = await changed(modified);
+    expect(after < before, `uncommitted-only diff should shrink (${before} -> ${after} changed rows)`);
+    await banner.getByRole('button', { name: 'Hide them' }).click();
+    await page.waitForFunction(() => !document.querySelector('.diff-card[data-path="scratch.txt"]'));
+    return `${before} -> ${after} changed rows`;
+  });
+
   await check('30. no uncaught page errors on any page so far', async () => {
     expect(errors.length === 0, `uncaught page errors: ${errors.join(' | ')}`);
   });
@@ -1025,6 +1065,13 @@ try {
       await page.locator('.diff-table').first().waitFor();
       await shot(`files-${scheme}`);
       if (scheme === 'dark') {
+        // The Worktrees overview: the demo repo's linked worktree has two uncommitted changes.
+        await page.getByRole('button', { name: /^Worktrees \(\d+\)$/ }).click();
+        await page.getByRole('dialog', { name: 'Worktrees' }).getByRole('button', { name: 'Review wt1' }).waitFor();
+        await page.mouse.move(1, 799);
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(SHOTS_DIR, 'worktrees-dark.png') });
+        await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'Split', exact: true }).click();
         await page.locator('.diff-split').first().waitFor();
         await shot('split-dark');
