@@ -471,8 +471,21 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
   }
 
   /**
-   * `fromSha` → on-disk diff of `paths` in the worktree (each checked by pathInWorktree). An untracked file (one
-   * path, listed by `git ls-files --others --exclude-standard`) gets a new-file patch built in-process.
+   * Throws BAD_PARAMS unless each of `paths` is exactly an entry of `git ls-files --cached --others
+   * --exclude-standard` in the worktree (`run` carries workingTreeArgs): tracked, or untracked and not ignored. A
+   * folder (listed by its files) or a nested repo (listed as `dir/`) is not an entry.
+   */
+  async function requireListed(run: (args: string[]) => Promise<{ stdout: Buffer }>, paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    const out = await run(['--literal-pathspecs', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...paths]);
+    const listed = new Set(out.stdout.toString('utf8').split('\0'));
+    for (const p of paths) if (!listed.has(p)) throw badParams(`not a file of the working copy: ${p}`);
+  }
+
+  /**
+   * `fromSha` → on-disk diff of `paths` in the worktree (each checked by pathInWorktree; those on disk must be
+   * listed by requireListed). An untracked file (one path, listed by `git ls-files --others --exclude-standard`)
+   * gets a new-file patch built in-process.
    * The large-diff cache key includes each path's on-disk [size, mtimeMs], so an edit is never served from cache.
    */
   async function worktreeDiffText(
@@ -494,6 +507,9 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       // A nested repo is listed as `dir/`: only files and symlinks are diffed.
       if (!listed || !(st.isFile() || st.isSymbolicLink())) throw badParams(`not an untracked file: ${path}`);
       untrackedSt = st;
+    } else {
+      // A path not on disk (a rename's old side, a deletion) has nothing to leak; git diffs it from fromSha alone.
+      await requireListed(run, paths.filter((_, i) => stats[i] !== null));
     }
     const key = JSON.stringify(['worktree', gitPath, repoId, worktree, fromSha, untracked, paths, ws, diskStamp(worktree, paths)]);
     return diffText(key, async () => {
@@ -522,12 +538,18 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     return newFilePatch(path, mode, data, await objectFormat(gitPath, worktree));
   }
 
-  /** On-disk content of `path` in the worktree: a symlink is its link text; missing or not a file is GIT_FAILED. */
+  /**
+   * On-disk content of `path` in the worktree: a symlink is its link text; missing or not a file is GIT_FAILED; a
+   * file git does not list (ignored) is BAD_PARAMS.
+   */
   async function worktreeContent(r: Repo, w: WorktreeParams, path: string): Promise<FileContentResult> {
     const worktree = await openWorktree(r, w);
     const st = pathInWorktree(worktree, path);
     const gone = () => new HostError('GIT_FAILED', `${path} is no longer a file on disk`);
-    if (st === null) throw gone();
+    if (st === null || !(st.isFile() || st.isSymbolicLink())) throw gone();
+    const gitPath = r.cfg.gitPath;
+    const tools = await workingTreeArgs(gitPath, worktree);
+    await requireListed((args) => runGit({ gitPath, cwd: worktree, args: [...tools, ...args] }), [path]);
     let data: Buffer | 'tooLarge' | undefined;
     try {
       data = readOnDisk(join(worktree, path), st);

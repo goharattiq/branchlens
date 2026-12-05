@@ -941,6 +941,11 @@ describe('worktree files', () => {
     symlinkSync(join(wWork, 'outside-dir'), join(wt, 'outdir')); // a folder pointing outside
     rmSync(join(wt, 'tlink'));
     symlinkSync(join(wWork, 'secret.txt'), join(wt, 'tlink'));
+    onDisk('.gitignore', '.env\n'); // untracked itself, so listed
+    onDisk('.env', `${SECRET}\n`); // ignored: never part of the working copy as git sees it
+    onDisk('.github/ci.yml', 'ci\n');
+    wRepo.write('.env', `${SECRET}\n`); // the main copy (develop): its .git is a real folder
+    wRepo.write('.gitignore', '.env\n');
   });
   afterAll(() => {
     rmSync(wRepo.dir, { recursive: true, force: true });
@@ -1059,6 +1064,24 @@ describe('worktree files', () => {
     });
   });
 
+  it('refuses .git paths (any case) and ignored files for fileContent and fileDiff, in a linked worktree and the main copy', async () => {
+    const copies = [
+      { worktreePath: wt, compare: 'feature', from: baseSha },
+      { worktreePath: wRepo.dir, compare: 'develop', from: baseSha },
+    ];
+    for (const { worktreePath, compare, from } of copies) {
+      const w = { repo: wRepoId, worktreePath, compare };
+      for (const path of ['.git/config', '.GIT/config', '.git', '.env']) {
+        expect(await code(wh.fileContent({ ...w, rev: 'WORKTREE', path })), `${worktreePath} content ${path}`).toBe('BAD_PARAMS');
+        for (const untracked of [false, true]) {
+          const d = wh.fileDiff({ ...w, from, to: 'WORKTREE', path, untracked });
+          expect(await code(d), `${worktreePath} diff ${path} untracked=${untracked}`).toBe('BAD_PARAMS');
+        }
+      }
+      expect(await code(wh.fileDiff({ ...w, from, to: 'WORKTREE', path: 'mod.txt', oldPath: '.git/config' }))).toBe('BAD_PARAMS');
+    }
+  }, 60_000); // many handler calls: slow on a loaded machine
+
   describe('fileContent: worktree', () => {
     it('returns the on-disk text, read literally', async () => {
       expect(await content({ path: 'mod.txt' })).toEqual({ text: 'mod.txt\ncommitted\nuncommitted\n' });
@@ -1089,6 +1112,11 @@ describe('worktree files', () => {
     it('fails (not BAD_PARAMS) for a file missing on disk or a directory', async () => {
       expect(await code(content({ path: 'gone.txt' }))).toBe('GIT_FAILED');
       expect(await code(content({ path: 'adir' }))).toBe('GIT_FAILED');
+    });
+
+    it('reads .gitignore and .github files, which only start with .git', async () => {
+      expect(await content({ path: '.gitignore' })).toEqual({ text: '.env\n' });
+      expect(await content({ path: '.github/ci.yml' })).toEqual({ text: 'ci\n' });
     });
 
     it('requires worktreePath and compare with WORKTREE', async () => {

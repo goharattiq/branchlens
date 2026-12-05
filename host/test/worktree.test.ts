@@ -346,6 +346,13 @@ describe('pathInWorktree', () => {
       expect(code(rel)).toBe('BAD_PARAMS');
     }
   });
+
+  it('refuses any .git segment, in any case, but not names that only start with .git', () => {
+    for (const rel of ['.git', '.git/config', '.GIT/config', '.Git/HEAD', 'a/.git', 'a/.git/config']) {
+      expect(code(rel)).toBe('BAD_PARAMS');
+    }
+    for (const rel of ['.gitignore', '.github/x.yml', 'a/.gitattributes', 'x.git']) expect(code(rel)).toBe('ok');
+  });
 });
 
 describe('workingTreeArgs', () => {
@@ -428,6 +435,7 @@ describe('read-only guarantees', () => {
         await handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'a.txt' });
         await handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'untracked.txt', untracked: true });
         expect(await handlers.fileContent({ ...wtParams, rev: 'WORKTREE', path: 'a.txt' })).toEqual({ text: 'a\n' });
+        expect(await handlers.fileContent({ ...wtParams, rev: 'WORKTREE', path: 'untracked.txt' })).toEqual({ text: 'u\n' });
       },
     ];
     for (const cwd of copies) {
@@ -519,6 +527,7 @@ describe('read-only guarantees', () => {
       () => handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'a.txt' }),
       () => handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'u.txt', untracked: true }),
       () => handlers.fileContent({ ...wtParams, rev: 'WORKTREE', path: 'a.txt' }),
+      () => handlers.fileContent({ ...wtParams, rev: 'WORKTREE', path: 'u.txt' }),
     ];
     for (const action of actions) {
       await action();
