@@ -174,6 +174,7 @@ export function ReviewShell() {
         progress={progress} fetching={data.fetching} refreshing={data.refreshing} fetchError={data.fetchError}
         onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}
         onTab={sel.setTab} onFetch={() => void data.fetchRemote()} onRefresh={data.refresh}
+        worktreesSupported={data.worktreesSupported} worktrees={data.worktrees} worktreesError={data.worktreesError}
       />
       {handoff.notice && noticeWorthShowing(handoff.notice) && (
         <HandoffBanner notice={handoff.notice} onDismiss={handoff.dismiss} />

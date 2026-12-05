@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
+import type { BranchList, CompareSummary, Repo, Worktree } from '../../../shared/types';
 import { hostClient, RpcError } from '../lib/hostClient';
+import { useWorktreesSupported } from '../lib/helperInfo';
 import { storage } from '../lib/storage';
 import { pruneViewed } from '../lib/viewed';
 import type { UrlState } from '../lib/urlState';
@@ -22,6 +23,12 @@ export interface ReviewData {
   currentRepo: Repo | null;
   branches: BranchList | null;
   summary: CompareSummary | null;
+  /** Whether the git helper can list worktrees at all; the feature is hidden when it can't. */
+  worktreesSupported: boolean;
+  /** Working copies of the repo, loaded with the branches (so the panel opens without waiting); null until then. */
+  worktrees: Worktree[] | null;
+  /** Why the worktrees could not be listed. Kept apart from `error`: a failure here never replaces the review. */
+  worktreesError: string | null;
   mergeBase: string | null;
   loading: boolean;
   /** Failure of the repo scan (only when there is nothing to show), branch listing or comparison. */
@@ -51,6 +58,9 @@ export function useReviewData(state: UrlState): ReviewData {
   const [branchesErr, setBranchesErr] = useState<Keyed<RpcError> | null>(null);
   const [summaryRes, setSummaryRes] = useState<Keyed<CompareSummary> | null>(null);
   const [summaryErr, setSummaryErr] = useState<Keyed<RpcError> | null>(null);
+  const worktreesSupported = useWorktreesSupported();
+  const [worktreesRes, setWorktreesRes] = useState<Keyed<Worktree[]> | null>(null);
+  const [worktreesErr, setWorktreesErr] = useState<Keyed<string> | null>(null);
   const [fetching, setFetching] = useState(false);
   const [fetchErr, setFetchErr] = useState<Keyed<RpcError> | null>(null);
   // Re-reading branches/commits keeps the old data on screen (it is keyed, so nothing clears), so the
@@ -133,6 +143,21 @@ export function useReviewData(state: UrlState): ReviewData {
     return () => { alive = false; };
   }, [repo, reload]);
 
+  // Worktrees, alongside the branches: same triggers (page load, repo change, Refresh, Fetch), plus the base,
+  // which the ahead/behind counts are measured against. Opening the panel reads this; it never refetches.
+  const worktreesKey = `${repo}\0${base}`;
+  const wantWorktrees = worktreesSupported && !!repo && !!base;
+  useEffect(() => {
+    if (!wantWorktrees) return;
+    let alive = true;
+    setWorktreesErr(null);
+    hostClient.call<Worktree[]>('listWorktrees', { repo, base }).then(
+      (list) => { if (alive) setWorktreesRes({ key: worktreesKey, value: list }); },
+      (e) => { if (alive) setWorktreesErr({ key: worktreesKey, value: toRpcError(e).message }); },
+    );
+    return () => { alive = false; };
+  }, [wantWorktrees, worktreesKey, repo, base, reload]);
+
   // The comparison itself.
   const summaryKey = `${repo}\0${base}\0${compare}`;
   const wantSummary = !!repo && !!base && !!compare && base !== compare;
@@ -175,7 +200,10 @@ export function useReviewData(state: UrlState): ReviewData {
   const loading = !error && ((!!repo && !branches) || (wantSummary && !summary));
 
   return {
-    repos, currentRepo, branches, summary, mergeBase: summary?.mergeBase ?? null,
+    repos, currentRepo, branches, summary, worktreesSupported,
+    worktrees: wantWorktrees ? forKey(worktreesRes, worktreesKey) : null,
+    worktreesError: wantWorktrees ? forKey(worktreesErr, worktreesKey) : null,
+    mergeBase: summary?.mergeBase ?? null,
     loading, error, discovering, fetching, refreshing,
     fetchError: repo ? forKey(fetchErr, repo) : null,
     refresh, fetchRemote, rescan,

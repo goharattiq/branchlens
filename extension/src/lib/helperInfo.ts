@@ -38,3 +38,22 @@ export function useIgnoreWhitespaceSupported(): boolean {
   }, []);
   return ok;
 }
+
+/**
+ * True only for a helper that answered and says it has `listWorktrees`. Unlike the whitespace option,
+ * an unreachable or older helper counts as NOT supporting it: the Worktrees view is hidden rather than
+ * offered and failing.
+ */
+export function supportsWorktrees(i: Partial<HostInfo> | null | undefined): boolean {
+  return i?.supportsWorktrees === true;
+}
+
+export function useWorktreesSupported(): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void loadHostInfo().then((i) => { if (alive) setOk(supportsWorktrees(i)); });
+    return () => { alive = false; };
+  }, []);
+  return ok;
+}
