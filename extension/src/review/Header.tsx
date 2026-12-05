@@ -102,11 +102,10 @@ function WorktreesButton({ count, worktrees, error, base, onOpen }: {
     <>
       <button
         ref={button} type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={`Worktrees (${count})`}
-        {...tip('Every working copy of this repo: branch, changes and age', { dir: 's', className: `button worktrees-button${open ? ' is-active' : ''}` })}
+        {...tip('Worktrees: every working copy of this repo, with its branch, changes and age', { dir: 's', className: `button worktrees-button${open ? ' is-active' : ''}` })}
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="folderTree" />
-        <span>Worktrees</span>
         <span className="counter">{count}</span>
       </button>
       {open && (

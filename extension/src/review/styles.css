@@ -1376,7 +1376,7 @@ mark.diff-word { color: inherit; border-radius: 2px; padding: 1px 0; }
 /* Worktrees panel (reuses the notes panel's frame). */
 .worktrees-panel { width: 480px; }
 .worktrees-base { font-size: 12px; }
-.worktrees-button .counter { margin-left: 2px; }
+.worktrees-button { padding: 0 8px; gap: 6px; }
 .worktrees-button.is-active { background: var(--control-transparent-bgColor-active); }
 .worktrees-list { max-height: 420px; }
 .worktree-row { display: flex; align-items: flex-start; gap: 4px; border-radius: var(--radius); }
