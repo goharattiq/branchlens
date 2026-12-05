@@ -58,10 +58,12 @@ export function usePreflight(opts: {
   from: string;
   to: string;
   source?: { kind: 'merge'; commit: string };
+  /** Set when `files` include a worktree's uncommitted changes: those are scanned as combined diffs. */
+  worktree?: { path: string; compare: string };
   ignoreWhitespace: boolean;
   isSkipped(f: FileChange): boolean;
 }): Preflight {
-  const { enabled, files, repoId, from, to, source, ignoreWhitespace, isSkipped } = opts;
+  const { enabled, files, repoId, from, to, source, worktree, ignoreWhitespace, isSkipped } = opts;
   const cfg = usePreflightConfig();
   const checks = useMemo(() => activeChecks(cfg), [cfg]);
   const [results, setResults] = useState<Map<string, ScanResult>>(new Map());
@@ -88,7 +90,7 @@ export function usePreflight(opts: {
     const worker = async () => {
       for (let f = queue.shift(); f && live; f = queue.shift()) {
         try {
-          const parsed = await loadParsedDiff({ repoId, file: f, from, to, source, ignoreWhitespace });
+          const parsed = await loadParsedDiff({ repoId, file: f, from, to, source, worktree, ignoreWhitespace });
           if (parsed === 'tooLarge') settle(f.path, { kind: 'skipped', reason: 'too large to scan' });
           else if (parsed === 'combined') settle(f.path, { kind: 'skipped', reason: 'combined merge diff (needs git 2.36+)' });
           else settle(f.path, { kind: 'done', findings: scanHunks(f.path, parsed.hunks, checks) });
@@ -101,7 +103,7 @@ export function usePreflight(opts: {
     return () => { live = false; };
     // isSkipped is represented by skippedKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, files, repoId, from, to, source?.commit, ignoreWhitespace, checks, skippedKey]);
+  }, [enabled, files, repoId, from, to, source?.commit, worktree?.path, worktree?.compare, ignoreWhitespace, checks, skippedKey]);
 
   const counts = useMemo(() => {
     let scanned = 0;

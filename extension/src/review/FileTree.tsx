@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FileChange, FileStatus } from '../../../shared/types';
+import type { FileChange, FileStatus, UncommittedKind } from '../../../shared/types';
 import { fileIcon, Icon, type IconName } from '../ui/Icon';
 import type { TreeGroup, TreeSort } from '../lib/treeView';
 import { tip } from '../ui/Tooltip';
@@ -146,6 +146,11 @@ function byFolder(files: FileChange[], sort: TreeSort): TreeNode[] {
     .map(([dir, list]) => groupNode(`dir:${dir}`, dir, 'folder', list, sort))
     .sort(sorter(sort));
 }
+
+/** How a file's uncommitted state reads in the tree and on its card. */
+export const UNCOMMITTED_LABEL: Record<UncommittedKind, string> = {
+  modified: 'Uncommitted', untracked: 'Untracked', reverted: 'Reverted',
+};
 
 const STATUS_GROUPS: ReadonlyArray<{ status: FileStatus[]; label: string; icon: IconName }> = [
   { status: ['A'], label: 'Added', icon: 'diffAdded' },
@@ -304,6 +309,7 @@ function Nodes({ nodes, depth, collapsed, toggle, ...rest }: Omit<FileTreeProps,
                 <span className="sr-only">{STATUS_LABEL[file.status]}</span>
               </span>
               <FileLabel file={file} full={rest.fullPaths ?? false} />
+              {file.uncommitted && <span className="tree-uncommitted">{UNCOMMITTED_LABEL[file.uncommitted]}</span>}
               {file.additions !== null && file.deletions !== null && (
                 <span className="tree-counts">
                   <span className="count-add">+{file.additions}</span>

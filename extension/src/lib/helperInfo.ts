@@ -49,7 +49,12 @@ export function supportsWorktrees(i: Partial<HostInfo> | null | undefined): bool
 }
 
 export function useWorktreesSupported(): boolean {
-  const [ok, setOk] = useState(false);
+  return useWorktreesSupport() === true;
+}
+
+/** Like useWorktreesSupported, but null until the helper has answered (or failed to). */
+export function useWorktreesSupport(): boolean | null {
+  const [ok, setOk] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
     void loadHostInfo().then((i) => { if (alive) setOk(supportsWorktrees(i)); });

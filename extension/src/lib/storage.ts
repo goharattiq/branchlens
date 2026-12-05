@@ -16,6 +16,8 @@ export interface StorageShape {
   notes: Record<string, Note[]>;
   /** Pre-flight checks switched off, and the user's own checks. */
   preflight: PreflightConfig;
+  /** "Include uncommitted changes" per comparison, keyed `JSON.stringify([repoId, compare])`. */
+  includeUncommitted: Record<string, boolean>;
 }
 
 /** Editors BranchLens can open a file in, through their URL handlers; `custom` uses `editorTemplate`. */
@@ -69,6 +71,7 @@ const defaults: { [K in keyof StorageShape]: () => StorageShape[K] } = {
   prefs: () => ({ diffMode: 'unified' }),
   notes: () => ({}),
   preflight: () => ({ disabled: [], custom: [] }),
+  includeUncommitted: () => ({}),
 };
 
 async function get<K extends keyof StorageShape>(k: K): Promise<StorageShape[K]> {

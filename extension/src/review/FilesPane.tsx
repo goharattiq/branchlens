@@ -31,16 +31,18 @@ export function FilesPane({ summary, repoId, base, compare, view, onProgress }: 
 
   const fullBranch = selection.kind === 'all' || !data;
 
-  // Options shows per-rule match counts against whatever comparison is open here.
+  // Options shows per-rule match counts against whatever comparison is open here (its committed files).
   useEffect(() => {
-    if (fullBranch) void publishCurrentFiles(repoId, summary.files);
+    if (fullBranch) void publishCurrentFiles(repoId, summary.files.filter((f) => !f.uncommitted));
   }, [fullBranch, repoId, summary.files]);
+  const worktreePath = summary.worktreePath;
+  const worktree = useMemo(() => (worktreePath ? { path: worktreePath, compare } : undefined), [worktreePath, compare]);
 
   if (fullBranch) {
     return (
       <FilesTab
         key="all" files={summary.files} from={summary.mergeBase} to={summary.compareSha}
-        repoId={repoId} base={base} compare={compare} onProgress={onProgress}
+        repoId={repoId} base={base} compare={compare} onProgress={onProgress} worktree={worktree}
       />
     );
   }

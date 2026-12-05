@@ -4,12 +4,13 @@ import type { FileChange, FileContentResult, FileDiffResult } from '../../../sha
 import type { DiffMode } from '../lib/diffMode';
 import type { DiffLine } from '../lib/diffParse';
 import { parseUnifiedDiff, type Hunk } from '../lib/diffParse';
-import { hostClient } from '../lib/hostClient';
+import { hostClient, RpcError } from '../lib/hostClient';
 import { languageFor } from '../lib/highlight';
 import { findingBlocks, type Finding } from '../lib/preflight';
 import { hunkWordRanges, type Range } from '../lib/wordDiff';
 import { applyExpand, buildItems, buildPreflightItems, type Controls, type Expansions, type ExpandDir } from './diffItems';
 import { DiffRows, type NotesHandlers } from './DiffRows';
+import { useReviewEnv } from './ReviewEnv';
 
 export interface DiffViewProps {
   repoId: string;
@@ -26,7 +27,39 @@ export interface DiffViewProps {
   findings?: Finding[];
   /** Pre-flight: why the scan left this file out (too large, failed, …), or null. */
   notChecked?: string | null;
+  /**
+   * The worktree whose uncommitted changes the file list includes. A file with `uncommitted` set is then
+   * diffed against the files on disk: from `from` (the merge base), or from `to` (the compare commit)
+   * when `uncommittedOnly`.
+   */
+  worktree?: { path: string; compare: string };
+  uncommittedOnly?: boolean;
 }
+
+/** `to` / `rev` meaning the files on disk in the worktree. */
+const WORKTREE = 'WORKTREE';
+
+type Source = Pick<DiffViewProps, 'repoId' | 'file' | 'from' | 'to' | 'source' | 'worktree' | 'uncommittedOnly'>;
+
+/** The one place a file's diff and text sources are worked out, so cards and pre-flight share cache keys. */
+function sourceOf(p: Source) {
+  const wt = p.worktree && p.file.uncommitted && !p.source ? p.worktree : null;
+  if (!wt) {
+    const rev = p.source ? p.source.commit : p.to;
+    return { from: p.from, to: p.to, extra: {}, onDisk: false, rev, contentKey: `${p.repoId}|${rev}|${p.file.path}` };
+  }
+  const extra = {
+    worktreePath: wt.path, compare: wt.compare, ...(p.file.uncommitted === 'untracked' ? { untracked: true } : {}),
+  };
+  return {
+    from: p.uncommittedOnly ? p.to : p.from, to: WORKTREE, extra, onDisk: true, rev: WORKTREE,
+    // The text on disk changes under the same rev: key it by the on-disk blob as well.
+    contentKey: `${p.repoId}|${WORKTREE}|${p.file.path}|${p.file.newBlob}`,
+  };
+}
+
+/** The helper refused the worktree: it no longer has the compare checked out, or the file moved on. */
+const worktreeMoved = (e: unknown) => e instanceof RpcError && e.code === 'BAD_PARAMS';
 
 /** Changed lines (additions + deletions) above which a diff starts collapsed behind "Load diff". */
 const LARGE_LINES = 1500;
@@ -44,17 +77,23 @@ export function __clearDiffCache(): void {
   contentCache.clear();
 }
 
-const diffKey = (p: DiffViewProps) =>
-  [p.repoId, p.from, p.to, p.file.path, p.source ? `merge:${p.source.commit}` : '', p.ignoreWhitespace ? 'w' : ''].join('|');
+const diffKey = (p: DiffViewProps) => {
+  const src = sourceOf(p);
+  return [
+    p.repoId, src.from, src.to, p.file.path, p.source ? `merge:${p.source.commit}` : '', p.ignoreWhitespace ? 'w' : '',
+    ...(src.onDisk ? [p.worktree!.path, p.file.newBlob, p.uncommittedOnly ? 'only' : ''] : []),
+  ].join('|');
+};
 
 async function fetchDiffText(p: DiffViewProps, large: boolean): Promise<string | null> {
   const method = p.source ? 'mergeCommitDiff' : 'fileDiff';
   const oldPath = p.file.oldPath ? { oldPath: p.file.oldPath } : {};
   // Sent only when on, so a host older than the option sees the same requests as before.
   const ws = p.ignoreWhitespace ? { ignoreWhitespace: true } : {};
+  const src = sourceOf(p);
   const params = p.source
     ? { repo: p.repoId, commit: p.source.commit, path: p.file.path, ...oldPath, ...ws }
-    : { repo: p.repoId, from: p.from, to: p.to, path: p.file.path, ...oldPath, ...ws };
+    : { repo: p.repoId, from: src.from, to: src.to, path: p.file.path, ...oldPath, ...ws, ...src.extra };
   if (!large) {
     const r = await hostClient.call<FileDiffResult>(method, params);
     if (r.kind === 'tooLarge') return null;
@@ -71,11 +110,13 @@ async function fetchDiffText(p: DiffViewProps, large: boolean): Promise<string |
   return text;
 }
 
-async function loadContent(repo: string, rev: string, path: string): Promise<FileText> {
-  const key = `${repo}|${rev}|${path}`;
+async function loadContent(p: Source): Promise<FileText> {
+  const src = sourceOf(p);
+  const key = src.contentKey;
   const hit = contentCache.get(key);
   if (hit) return hit;
-  const r = await hostClient.call<FileContentResult>('fileContent', { repo, rev, path });
+  const wt = src.onDisk ? { worktreePath: p.worktree!.path, compare: p.worktree!.compare } : {};
+  const r = await hostClient.call<FileContentResult>('fileContent', { repo: p.repoId, rev: src.rev, path: p.file.path, ...wt });
   let out: FileText;
   if ('binary' in r) out = { binary: true };
   else if ('tooLarge' in r) out = { tooLarge: true };
@@ -94,6 +135,7 @@ type View =
   | { kind: 'tooLarge' }
   | { kind: 'combined' }
   | { kind: 'error'; message: string; large: boolean }
+  | { kind: 'worktreeMoved' }
   | { kind: 'ready'; parsed: Parsed };
 
 type Content =
@@ -125,9 +167,10 @@ function DiffViewInner(p: DiffViewProps) {
     return (file.additions ?? 0) + (file.deletions ?? 0) > LARGE_LINES ? { kind: 'gate' } : { kind: 'loading', large: false };
   });
   const [expansions, setExpansions] = useState<Expansions>({});
-  const contentRev = p.source ? p.source.commit : p.to;
+  const { refresh } = useReviewEnv();
+  const { contentKey, onDisk } = sourceOf(p);
   const [content, setContent] = useState<Content>(() => {
-    const hit = contentCache.get(`${repoId}|${contentRev}|${file.path}`);
+    const hit = contentCache.get(contentKey);
     return hit ? contentFrom(hit) : { kind: 'idle' };
   });
   const alive = useRef(true);
@@ -154,7 +197,10 @@ function DiffViewInner(p: DiffViewProps) {
         diffCache.set(key, parsed);
         setView({ kind: 'ready', parsed });
       },
-      (e) => { if (live) setView({ kind: 'error', message: errorMessage(e), large }); },
+      (e) => {
+        if (!live) return;
+        setView(onDisk && worktreeMoved(e) ? { kind: 'worktreeMoved' } : { kind: 'error', message: errorMessage(e), large });
+      },
     );
     return () => { live = false; };
     // `p` is covered by `key` (the wrapper remounts this component whenever it changes).
@@ -174,13 +220,14 @@ function DiffViewInner(p: DiffViewProps) {
       fetching.current = true;
       setContent({ kind: 'loading' });
       try {
-        const r = await loadContent(repoId, contentRev, file.path);
+        const r = await loadContent(p);
         if (!alive.current) return;
         if (!('lines' in r)) { setContent(contentFrom(r)); return; }
         lines = r.lines;
         setContent({ kind: 'ready', lines });
       } catch (e) {
         if (!alive.current) return;
+        if (onDisk && worktreeMoved(e)) { setContent({ kind: 'idle' }); setView({ kind: 'worktreeMoved' }); return; }
         setContent({ kind: 'failed', text: `Couldn't load file: ${errorMessage(e)}`, retry: true });
         return;
       } finally {
@@ -189,7 +236,9 @@ function DiffViewInner(p: DiffViewProps) {
     }
     const total = lines.length;
     setExpansions((cur) => applyExpand(cur, hunks, gap, dir, total));
-  }, [hunks, content, repoId, contentRev, file.path]);
+    // `p` is covered by the key the wrapper remounts on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hunks, content, repoId, file.path]);
 
   const retryExpand = useCallback(() => {
     if (lastExpand.current) void expand(lastExpand.current.gap, lastExpand.current.dir);
@@ -243,6 +292,15 @@ function DiffViewInner(p: DiffViewProps) {
       return <div className="diff-note">Combined diff not supported on this git version</div>;
     case 'loading':
       return <DiffSkeleton label="Loading diff…" />;
+    case 'worktreeMoved':
+      return (
+        <div className="diff-note diff-error" role="alert">
+          This worktree changed — <button
+            type="button" className="button"
+            onClick={() => { refresh?.(); setExpansions({}); setView({ kind: 'loading', large: false }); }}
+          >Refresh</button>
+        </div>
+      );
     case 'error':
       return (
         <div className="diff-note diff-error" role="alert">
@@ -294,7 +352,7 @@ function mergeRanges(ranges: Range[]): Range[] {
  * that scrolls into view later doesn't fetch again). 'tooLarge' when the helper won't send it whole;
  * 'combined' for a merge diff from git older than 2.36, which the card refuses too (and is not cached).
  */
-export async function loadParsedDiff(p: Pick<DiffViewProps, 'repoId' | 'file' | 'from' | 'to' | 'source' | 'ignoreWhitespace'>): Promise<Parsed | 'tooLarge' | 'combined'> {
+export async function loadParsedDiff(p: Source & Pick<DiffViewProps, 'ignoreWhitespace'>): Promise<Parsed | 'tooLarge' | 'combined'> {
   const props = { ...p, mode: 'unified' } as DiffViewProps;
   const key = diffKey(props);
   const hit = diffCache.get(key);

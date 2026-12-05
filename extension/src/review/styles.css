@@ -1689,3 +1689,31 @@ mark.diff-flag {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Uncommitted changes: the banner above the file list, and the labels and switch on files and cards. */
+.uncommitted-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  font-size: 13px;
+  background: var(--bgColor-attention-muted);
+  border-bottom: 1px solid var(--borderColor-attention-muted);
+}
+.uncommitted-banner-icon { color: var(--fgColor-attention); }
+.uncommitted-banner .button { margin-left: auto; }
+.card-tag-uncommitted { color: var(--fgColor-attention); border-color: var(--borderColor-attention-muted); }
+.tree-uncommitted {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--fgColor-attention);
+}
+.diff-card-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-small);
+  color: var(--fgColor-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}

@@ -49,7 +49,9 @@ export function formatSummary(s: CompareSummary): string {
   const adds = s.files.reduce((n, f) => n + (f.additions ?? 0), 0);
   const dels = s.files.reduce((n, f) => n + (f.deletions ?? 0), 0);
   const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  return `${n(s.commits.length, 'commit', 'commits')} · ${n(s.files.length, 'file changed', 'files changed')} · +${adds} −${dels}`;
+  const uncommitted = s.files.filter((f) => f.uncommitted).length;
+  return `${n(s.commits.length, 'commit', 'commits')} · ${n(s.files.length, 'file changed', 'files changed')} · +${adds} −${dels}`
+    + (uncommitted > 0 ? ` · ${uncommitted} uncommitted` : '');
 }
 
 const DETACHED = 'HEAD';

@@ -8,6 +8,7 @@ import { tip } from '../ui/Tooltip';
 import { DiffSkeleton } from '../ui/Skeleton';
 import { DiffStat } from './Header';
 import { DiffView } from './DiffView';
+import { UNCOMMITTED_LABEL } from './FileTree';
 import type { NotesHandlers } from './DiffRows';
 import { countBySeverity, type Finding } from '../lib/preflight';
 
@@ -44,6 +45,8 @@ export interface DiffCardProps {
   findings?: Finding[];
   /** Pre-flight: why this file was not scanned, or null. */
   notChecked?: string | null;
+  /** The worktree whose uncommitted changes the list includes; files with `uncommitted` are diffed against disk. */
+  worktree?: { path: string; compare: string };
 }
 
 export function fileTitle(file: FileChange): string {
@@ -77,6 +80,9 @@ export function DiffCard(p: DiffCardProps) {
   const skipped = p.skippedBy !== null;
   const noteCount = p.notes?.list.length ?? 0;
   const binary = file.additions === null || file.deletions === null;
+  // Reverted files undo the branch's own change, so their combined diff is empty: they open on the uncommitted part.
+  const [uncommittedOnly, setUncommittedOnly] = useState(file.uncommitted === 'reverted');
+  const hasSwitch = !!p.worktree && (file.uncommitted === 'modified' || file.uncommitted === 'reverted');
   return (
     <section
       className={`diff-card${p.active ? ' is-active' : ''}${p.wrap === false ? ' is-nowrap' : ''}`}
@@ -98,7 +104,17 @@ export function DiffCard(p: DiffCardProps) {
           <span className="diff-card-title">{fileTitle(file)}</span>
         </button>
         <CopyButton text={file.path} label="Copy path" />
+        {file.uncommitted && <span className="card-tag card-tag-uncommitted">{UNCOMMITTED_LABEL[file.uncommitted]}</span>}
         <span className="header-spacer" />
+        {hasSwitch && (
+          <label className="diff-card-switch">
+            <input
+              type="checkbox" role="switch" checked={uncommittedOnly}
+              onChange={(e) => setUncommittedOnly(e.target.checked)}
+            />
+            Show only uncommitted
+          </label>
+        )}
         {skipped && <span className="card-tag">skipped</span>}
         {p.viewedState === 'changedSinceViewed' && <span className="card-tag card-tag-attention">changed since viewed</span>}
         {p.findings && p.findings.length > 0 && (() => {
@@ -143,6 +159,7 @@ export function DiffCard(p: DiffCardProps) {
               <DiffView
                 repoId={p.repoId} file={file} from={p.from} to={p.to} mode={p.mode} source={p.source}
                 ignoreWhitespace={p.ignoreWhitespace} notes={p.notes} findings={p.findings} notChecked={p.notChecked}
+                worktree={p.worktree} uncommittedOnly={hasSwitch && uncommittedOnly}
               />
             )
             : <DiffSkeleton label="Loading diff…" />}

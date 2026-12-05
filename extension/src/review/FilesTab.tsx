@@ -42,13 +42,15 @@ export interface FilesTabProps {
    * state (its Viewed checkbox is hidden). Defaults to the file's own `newBlob`.
    */
   viewedBlobFor?(file: FileChange): string | null;
+  /** The worktree whose uncommitted changes are in `files` (branch view only). */
+  worktree?: { path: string; compare: string };
   onActiveFileChange?(path: string): void;
   /** Called whenever the viewed / skipped state or the file list changes. */
   onProgress?(p: Progress): void;
 }
 
 export function FilesTab(props: FilesTabProps) {
-  const { files, from, to, repoId, base, compare, source, viewedBlobFor, onActiveFileChange, onProgress } = props;
+  const { files, from, to, repoId, base, compare, source, viewedBlobFor, worktree, onActiveFileChange, onProgress } = props;
   const [query, setQuery] = useState('');
   const [viewed, setViewed] = useState<Record<string, string>>({});
   const { rules, ready: rulesReady } = useSkipRules(repoId);
@@ -88,7 +90,11 @@ export function FilesTab(props: FilesTabProps) {
 
   const skipRule = useCallback((f: FileChange) => matchSkip(f, rules), [rules]);
   const keyOf = useCallback((f: FileChange) => viewedKey(repoId, base, compare, f.path), [repoId, base, compare]);
-  const blobOf = useCallback((f: FileChange) => (viewedBlobFor ? viewedBlobFor(f) : f.newBlob), [viewedBlobFor]);
+  const blobOf = useCallback((f: FileChange) => {
+    const blob = viewedBlobFor ? viewedBlobFor(f) : f.newBlob;
+    // All-zero on a file that isn't deleted: it vanished from disk while being listed; nothing to tick against.
+    return blob !== null && f.status !== 'D' && /^0+$/.test(blob) ? null : blob;
+  }, [viewedBlobFor]);
   const viewedOf = useCallback(
     (f: FileChange): ViewedState => {
       const blob = blobOf(f);
@@ -122,7 +128,7 @@ export function FilesTab(props: FilesTabProps) {
   // Pre-flight: scan the whole comparison, then list only the files with something to fix.
   const preflightOn = mode === 'preflight';
   const pf = usePreflight({
-    enabled: preflightOn, files, repoId, from, to, source,
+    enabled: preflightOn, files, repoId, from, to, source, worktree,
     ignoreWhitespace, isSkipped: (f) => skipRule(f) !== null,
   });
   const [checkFilter, setCheckFilter] = useState<string | null>(null);
@@ -485,7 +491,7 @@ export function FilesTab(props: FilesTabProps) {
           {visible.map((f) => (
             <DiffCard
               key={f.path}
-              file={f} from={from} to={to} repoId={repoId} mode={mode} source={source}
+              file={f} from={from} to={to} repoId={repoId} mode={mode} source={source} worktree={worktree}
               skippedBy={skipRule(f)?.pattern ?? null}
               viewedState={viewedOf(f)}
               hideViewed={blobOf(f) === null}
