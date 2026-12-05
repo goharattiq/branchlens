@@ -150,6 +150,14 @@ describe('pruneViewed', () => {
     expect(pruneViewed(store, 'r', branches)).toEqual(store);
   });
 
+  it('keeps entries whose compare is a full 40-hex sha (a detached worktree), but not a short or non-hex one', () => {
+    const sha = 'd'.repeat(40);
+    const detached = viewedKey('r', 'main', sha, 'a.ts');
+    const short = viewedKey('r', 'main', 'd'.repeat(7), 'a.ts');
+    const nonHex = viewedKey('r', 'main', 'z'.repeat(40), 'a.ts');
+    expect(pruneViewed({ [detached]: A, [short]: B, [nonHex]: C }, 'r', new Set(['main']))).toEqual({ [detached]: A });
+  });
+
   it('treats the compare value HEAD as always existing', () => {
     const detached = viewedKey('r', 'main', 'HEAD', 'a.ts');
     expect(pruneViewed({ [detached]: A }, 'r', new Set(['main']))).toEqual({ [detached]: A });

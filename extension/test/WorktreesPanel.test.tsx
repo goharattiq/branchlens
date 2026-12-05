@@ -88,9 +88,16 @@ describe('WorktreesPanel actions', () => {
   it('opens a detached worktree by its head sha', async () => {
     const { onOpen } = renderPanel([detached]);
     expect(screen.getByText('(detached)')).toBeTruthy();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Review (detached)' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Review (detached ddddddd)' }));
     expect(onOpen).toHaveBeenCalledWith(detached);
     expect(onOpen.mock.calls[0][0].head).toBe('d'.repeat(40));
+  });
+
+  it('tells detached rows apart by sha, or by path when there is no head', () => {
+    renderPanel([detached, wt({ path: '/w/other', branch: null, head: 'e'.repeat(40) }), wt({ path: '/w/nohead', branch: null, head: null })]);
+    expect(screen.getByRole('button', { name: 'Review (detached ddddddd)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy path of (detached eeeeeee)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy path of (detached /w/nohead)' })).toBeTruthy();
   });
 
   it('a missing folder is not openable and offers the prune command to copy', async () => {

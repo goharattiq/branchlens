@@ -22,6 +22,9 @@ const PRUNE_COMMAND = 'git worktree prune';
 /** What the row is called: its branch, or "(detached)". */
 const nameOf = (w: Worktree) => w.branch ?? '(detached)';
 
+/** A name that tells rows apart for assistive tech: detached rows all read "(detached)", so add the sha. */
+const labelOf = (w: Worktree) => (w.branch ?? `(detached ${w.head ? w.head.slice(0, 7) : w.path})`);
+
 /** A folder that can't be reviewed: git or the disk says it is gone. */
 const isGone = (w: Worktree) => w.missing || w.prunable;
 
@@ -94,18 +97,18 @@ export function WorktreesPanel({ worktrees, error, base, onOpen, onClose }: Work
                   <div className="worktree-main"><Summary w={w} /></div>
                 ) : (
                   <button
-                    type="button" className="worktree-main" aria-label={`Review ${nameOf(w)}`}
+                    type="button" className="worktree-main" aria-label={`Review ${labelOf(w)}`}
                     onClick={() => open(w)}
                   ><Summary w={w} /></button>
                 )}
                 <span className="worktree-actions">
                   {editorHref && (
                     <a
-                      href={editorHref} aria-label={`Open ${nameOf(w)} in ${editorName}`}
+                      href={editorHref} aria-label={`Open ${labelOf(w)} in ${editorName}`}
                       {...tip(`Open in ${editorName}`, { dir: 'sw', className: 'icon-only' })}
                     ><Icon name="linkExternal" /></a>
                   )}
-                  <CopyButton text={w.path} label={`Copy path of ${nameOf(w)}`} className="icon-only" />
+                  <CopyButton text={w.path} label={`Copy path of ${labelOf(w)}`} className="icon-only" />
                   {gone && (
                     <CopyButton text={PRUNE_COMMAND} label={`Copy ${PRUNE_COMMAND}`} className="button">
                       Copy <code>{PRUNE_COMMAND}</code>

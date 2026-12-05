@@ -652,6 +652,16 @@ describe('App: worktrees', () => {
     expect(location.search).toContain('tab=files');
   });
 
+  it('Fetch also reloads the worktrees', async () => {
+    withWorktrees(true);
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Fetch' }));
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(2));
+    expect(calls('fetch')).toHaveLength(1);
+  });
+
   it('selecting a detached worktree row keeps compare on its sha', async () => {
     withWorktrees(true);
     const sha = 'd'.repeat(40);
@@ -659,7 +669,7 @@ describe('App: worktrees', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
-    await user.click(await screen.findByRole('button', { name: 'Review (detached)' }));
+    await user.click(await screen.findByRole('button', { name: 'Review (detached ddddddd)' }));
     await waitFor(() => expect(location.search).toContain(`compare=${sha}`));
     await waitFor(() => expect(calls('compareSummary').some((c) => c[1].compare === sha)).toBe(true));
     await new Promise((r) => setTimeout(r, 30));
