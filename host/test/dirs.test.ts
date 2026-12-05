@@ -91,6 +91,36 @@ describe('listDirs', () => {
   });
 });
 
+describe('listDirs dot segments and symlink + ..', () => {
+  it('never lists through a symlink followed by ..', () => {
+    const deep = join(outside, 'deep', 'er');
+    mkdirSync(deep, { recursive: true });
+    symlinkSync(deep, join(home, 'deeplink'));
+    mkdirSync(join(home, 'a', 'b'), { recursive: true });
+    symlinkSync(deep, join(home, 'a', 'b', 'link'));
+    expect(listDirs(`${home}/deeplink/../`, home).dirs).toEqual([]);
+    expect(listDirs(`${home}/deeplink/../d`, home).dirs).toEqual([]);
+    expect(listDirs(`${home}/a/b/link/../../../`, home).dirs).toEqual([]);
+    expect(listDirs('~/deeplink/../', home).dirs).toEqual([]);
+    expect(listDirs('~/out/../', home).dirs).toEqual([]);
+  });
+
+  it('rejects any . or .. directory segment, even harmless ones', () => {
+    expect(listDirs(`${home}/./pro`, home).dirs).toEqual([]);
+    expect(listDirs(`${home}/projects/../pro`, home).dirs).toEqual([]);
+    expect(listDirs('~/./pro', home).dirs).toEqual([]);
+  });
+
+  it('a case-variant of the home path leaks nothing', () => {
+    // On a case-insensitive filesystem (macOS default) the variant resolves to home and may list its folders;
+    // on a case-sensitive one it does not exist. Either way every result stays under home.
+    const variant = `${home.slice(0, home.length - 'home'.length)}HOME/`;
+    const dirs = listDirs(`${variant}pro`, home).dirs;
+    for (const d of dirs) expect(d.toLowerCase().startsWith(home.toLowerCase() + '/')).toBe(true);
+    expect(listDirs(`${base.toUpperCase()}/outside/`, home).dirs).toEqual([]);
+  });
+});
+
 describe('listDirs RPC', () => {
   it('rejects a non-string prefix and a NUL byte', async () => {
     const h = createHandlers({ configFile: join(base, 'config.json') });

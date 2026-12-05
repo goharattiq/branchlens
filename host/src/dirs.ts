@@ -6,7 +6,8 @@ const MAX_DIRS = 50;
 
 function tryRealpath(p: string): string | null {
   try {
-    return realpathSync(p);
+    // native: the C realpath(3) follows symlinks before applying `..`; the JS version resolves `..` textually first.
+    return realpathSync.native(p);
   } catch {
     return null;
   }
@@ -14,12 +15,18 @@ function tryRealpath(p: string): string | null {
 
 const isUnder = (p: string, root: string): boolean => p === root || p.startsWith(root.endsWith('/') ? root : `${root}/`);
 
-/** Same `~` handling as config.expandHome, against an injectable home. */
+/**
+ * Same `~` handling as config.expandHome, against an injectable home. Plain concatenation, no normalising:
+ * path.join's removal of `..` is textual and is not a security boundary (the caller rejects dot segments).
+ */
 function expand(prefix: string, home: string): string {
   if (prefix === '~') return home;
-  if (prefix.startsWith('~/')) return join(home, prefix.slice(2)) + (prefix === '~/' ? '/' : ''); // join drops the slash of a bare `~/`
+  if (prefix.startsWith('~/')) return `${home.replace(/\/+$/, '')}/${prefix.slice(2)}`;
   return prefix;
 }
+
+/** True when any directory segment (all but the last, which is the partial name) is `.` or `..`. */
+const hasDotSegment = (p: string): boolean => p.split('/').slice(0, -1).some((s) => s === '.' || s === '..');
 
 /**
  * Folder-path autocomplete: directory names only (never files or contents), and only where the parent's
@@ -31,7 +38,7 @@ export function listDirs(prefix: string, home: string): ListDirsResult {
   try {
     if (prefix.includes('\0')) return empty;
     const expanded = expand(prefix, home);
-    if (!isAbsolute(expanded)) return empty;
+    if (!isAbsolute(expanded) || hasDotSegment(expanded)) return empty;
     const slash = expanded.lastIndexOf('/');
     const parent = expanded.slice(0, slash + 1);
     const partial = expanded.slice(slash + 1);
@@ -41,7 +48,7 @@ export function listDirs(prefix: string, home: string): ListDirsResult {
 
     const needle = partial.toLowerCase();
     const showDot = partial.startsWith('.');
-    const candidates = readdirSync(parent, { withFileTypes: true })
+    const candidates = readdirSync(realParent, { withFileTypes: true })
       .filter((e) => (e.isDirectory() || e.isSymbolicLink())
         && e.name.toLowerCase().startsWith(needle) && (showDot || !e.name.startsWith('.')))
       .sort((a, b) => {
@@ -52,9 +59,9 @@ export function listDirs(prefix: string, home: string): ListDirsResult {
     const dirs: string[] = [];
     for (const e of candidates) {
       if (dirs.length >= MAX_DIRS) break;
-      const full = parent + e.name;
+      const full = parent + e.name; // typed spelling, for display only
       if (e.isSymbolicLink()) {
-        const real = tryRealpath(full);
+        const real = tryRealpath(join(realParent, e.name)); // the directory that was read
         if (!real || !isUnder(real, realHome)) continue;
         try {
           if (!statSync(real).isDirectory()) continue;
