@@ -59,6 +59,22 @@ export function parseRawNumstat(z: Buffer): FileChange[] {
   return files;
 }
 
+/**
+ * Paths of submodule pointers (gitlinks: mode 160000 on either side) in `git diff --raw -z` output, without
+ * `--numstat`. For a rename or copy, the new path.
+ */
+export function gitlinkPaths(z: Buffer): string[] {
+  const tokens = z.toString('utf8').split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < tokens.length && tokens[i].startsWith(':'); ) {
+    const [oldMode, newMode, , , statusField] = tokens[i++].slice(1).split(' ');
+    if (statusField[0] === 'R' || statusField[0] === 'C') i++;
+    const path = tokens[i++];
+    if (oldMode === '160000' || newMode === '160000') paths.push(path);
+  }
+  return paths;
+}
+
 /** One entry of a working-tree diff; `hasNumstat` is false for raw records git gave no `--numstat` line. */
 export interface WorkingTreeChange {
   file: FileChange;

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHandlers, EMPTY_TREE, parseGitVersion, validateRef, versionAtLeast } from '../src/methods';
@@ -844,6 +844,92 @@ describe('compareSummary: worktree', () => {
     const f = byPath(r);
     expect(f.has('race-new.txt')).toBe(false);
     expect(f.get('rev.txt')).toMatchObject({ uncommitted: 'modified', newBlob: ZERO });
+  });
+
+  it('lists an unreadable untracked file with null additions and an all-zero newBlob instead of failing', async () => {
+    const permWt = join(wWork, 'perm-wt');
+    wRepo.git('worktree', 'add', '-q', '--detach', permWt, featureSha);
+    writeFileSync(join(permWt, 'locked.txt'), 'secret\n');
+    writeFileSync(join(permWt, 'ok.txt'), 'ok\n');
+    chmodSync(join(permWt, 'locked.txt'), 0o000);
+    try {
+      const f = byPath((await call({ compare: featureSha, worktreePath: permWt })) as CompareSummary);
+      expect(f.get('locked.txt')).toMatchObject({ status: 'A', uncommitted: 'untracked', additions: null, newBlob: ZERO });
+      expect(f.get('ok.txt')).toMatchObject({ uncommitted: 'untracked', additions: 1 });
+      expect(f.get('ok.txt')!.newBlob).not.toBe(ZERO);
+    } finally {
+      chmodSync(join(permWt, 'locked.txt'), 0o644);
+    }
+  });
+
+  it('refuses more than 3,000 uncommitted + untracked files with GIT_FAILED, before hashing or reading any', async () => {
+    const manyWt = join(wWork, 'many-wt');
+    wRepo.git('worktree', 'add', '-q', '--detach', manyWt, featureSha);
+    writeFileSync(join(manyWt, 'rev.txt'), 'rev.txt\nbranch\nedited\n'); // 1 tracked edit
+    mkdirSync(join(manyWt, 'node_modules'));
+    for (let i = 0; i < 2999; i++) writeFileSync(join(manyWt, 'node_modules', `f${i}.js`), `${i}\n`);
+    const log = join(wWork, 'many-git.log');
+    const script = join(wWork, 'logging-git.sh');
+    writeFileSync(script, `#!/bin/sh\necho "$*" >> '${log}'\nexec git "$@"\n`);
+    chmodSync(script, 0o755);
+    const cfg = join(wWork, 'logging-config.json');
+    saveConfig(cfg, { roots: [realpathSync(wRepo.dir)], gitPath: script });
+    const logging = createHandlers({ configFile: cfg });
+    const params = { repo: wRepoId, base: 'develop', compare: featureSha, worktreePath: manyWt };
+    // 1 + 2,999 = 3,000: still included.
+    const ok = (await logging.compareSummary(params)) as CompareSummary;
+    expect(ok.files.filter((f) => f.uncommitted === 'untracked')).toHaveLength(2999);
+    // One more is too many.
+    writeFileSync(join(manyWt, 'node_modules', 'one-more.js'), 'x\n');
+    rmSync(log, { force: true });
+    const err = await logging.compareSummary(params).catch((e) => e);
+    expect(err).toBeInstanceOf(HostError);
+    expect(err.code).toBe('GIT_FAILED');
+    expect(err.message).toBe('3001 changed files in the worktree: too many to include (check .gitignore)');
+    expect(readFileSync(log, 'utf8')).not.toContain('hash-object');
+  }, 60_000);
+
+  it('keeps committed submodule pointer changes (gitlinks), untagged, when uncommitted changes are included', async () => {
+    const subRepo = await makeRepo();
+    try {
+      const realDir = realpathSync(subRepo.dir);
+      const cfg = join(wWork, 'sub-config.json');
+      saveConfig(cfg, { roots: [realDir], gitPath: 'git' });
+      const sh = createHandlers({ configFile: cfg });
+      subRepo.write('a.txt', 'a\n');
+      const base = subRepo.commit('base');
+      // A gitlink needs no real submodule: point it at any commit, then bump it on the branch.
+      subRepo.git('update-index', '--add', '--cacheinfo', `160000,${base},sub`);
+      subRepo.git('commit', '-q', '-m', 'add sub');
+      const subWt = join(wWork, 'gitlink-wt');
+      subRepo.git('worktree', 'add', '-q', '-b', 'bump', subWt, 'develop');
+      const inSub = (...args: string[]) =>
+        execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd: subWt, encoding: 'utf8', env: fixtureEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+      const other = inSub('commit-tree', EMPTY_TREE, '-m', 'other').trim();
+      inSub('update-index', '--cacheinfo', `160000,${other},sub`);
+      inSub('commit', '-q', '-m', 'bump sub');
+      writeFileSync(join(subWt, 'a.txt'), 'a\nedited\n');
+      const params = { repo: join(realDir, '.git'), base: 'develop', compare: 'bump' };
+      const committed = (await sh.compareSummary(params)) as CompareSummary;
+      const withWt = (await sh.compareSummary({ ...params, worktreePath: subWt })) as CompareSummary;
+      const sub = committed.files.find((f) => f.path === 'sub')!;
+      expect(sub).toMatchObject({ status: 'M', oldBlob: base, newBlob: other });
+      expect(byPath(withWt).get('sub')).toEqual(sub);
+      expect(byPath(withWt).get('a.txt')).toMatchObject({ uncommitted: 'modified' });
+    } finally {
+      rmSync(subRepo.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a worktree compared by a sha it has since committed past (BAD_PARAMS)', async () => {
+    const movedWt = join(wWork, 'moved-wt');
+    wRepo.git('worktree', 'add', '-q', '-b', 'moving', movedWt, featureSha);
+    const params = { repo: wRepoId, worktreePath: movedWt, compare: featureSha };
+    writeFileSync(join(movedWt, 'rev.txt'), 'rev.txt\nbranch\nlater\n');
+    expect(await wh.fileContent({ ...params, rev: 'WORKTREE', path: 'rev.txt' })).toEqual({ text: 'rev.txt\nbranch\nlater\n' });
+    execFileSync('git', ['commit', '-q', '-am', 'later'], { timeout: GIT_TIMEOUT_MS, cwd: movedWt, env: fixtureEnv(), stdio: 'ignore' });
+    expect(await code(wh.fileContent({ ...params, rev: 'WORKTREE', path: 'rev.txt' }))).toBe('BAD_PARAMS');
+    expect(await code(wh.fileDiff({ ...params, from: featureSha, to: 'WORKTREE', path: 'rev.txt' }))).toBe('BAD_PARAMS');
   });
 
   it('rejects a worktree that does not have the compare ref checked out, or is not a worktree', async () => {

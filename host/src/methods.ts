@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
+  accessSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
   statSync, type Stats,
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -17,7 +17,7 @@ import type {
 import { expandHome, loadConfig, resolveRoot, saveConfig, type HostConfig } from './config';
 import { DIFF_FLAGS, HostError, runGit } from './git';
 import {
-  FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRawNumstatByPath, parseRefs, parseWorktreeList,
+  FOR_EACH_REF_FORMAT, gitlinkPaths, LOG_FORMAT, parseLog, parseRawNumstat, parseRawNumstatByPath, parseRefs, parseWorktreeList,
   type WorkingTreeChange, type WorktreeEntry,
 } from './parse';
 import { discoverRepos, resolveRepo } from './repos';
@@ -37,6 +37,12 @@ const UNTRACKED_DIFF_MAX_BYTES = 64 * 1024 * 1024; // largest untracked file tur
 const FETCH_TIMEOUT_MS = 60_000;
 const HEX_SHA = /^[0-9a-fA-F]{4,40}$/;
 const WORKTREE_CONCURRENCY = 4;
+/**
+ * Most uncommitted + untracked files a compareSummary will include (the extension has the same number). Above it
+ * the call fails before hashing or reading anything: such counts are almost always an un-ignored build or
+ * dependency folder, and the answer would take long and outgrow the 1 MB native messaging limit.
+ */
+export const MAX_WORKTREE_FILES = 3000;
 const UNBORN_HEAD = /^0+$/; // `HEAD 000…` in worktree list: a branch with no commits yet
 /** `to`/`rev` value meaning the files on disk in `worktreePath` (which must have `compare` checked out). */
 const WORKTREE = 'WORKTREE';
@@ -239,6 +245,17 @@ function countLines(buf: Buffer): number {
 /** fs errors meaning the path vanished or changed type since it was listed. */
 const GONE_CODES = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EINVAL', 'EISDIR']);
 
+/** False for a regular file this process cannot read (EACCES, EPERM); `git hash-object` would fail on it. */
+function readable(full: string, st: Stats): boolean {
+  if (!st.isFile()) return true; // a symlink is read as its link text, which needs no read permission
+  try {
+    accessSync(full, fsConstants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Added-line count of an untracked file (`st` = its lstat when listed), or null when it is binary (NUL in the first
  * BINARY_SNIFF_BYTES) or over TOO_LARGE_BYTES. A symlink counts its link text and is never read through; a large
@@ -349,10 +366,15 @@ function diskStamp(worktree: string, paths: string[]): Array<[number, number] | 
  * - combined = mergeBase → disk; each entry also in uncommitted (compareSha → disk) is `uncommitted: 'modified'`;
  * - uncommitted entries absent from combined (an edit undid the branch's change) are `'reverted'`;
  * - untracked files are status A, `'untracked'`.
- * Every on-disk (not deleted) file gets its `hash-object --no-filters` blob. Stat-only entries (no numstat line,
- * on-disk blob equal to the stored one) are dropped.
+ * - `gitlinks` (committed submodule pointer changes, which the working-tree diffs skip) are added untagged.
+ * Every on-disk (not deleted) file gets its `hash-object --no-filters` blob, except an untracked file this process
+ * can't read: it is listed with `additions: null` and an all-zero newBlob. Stat-only entries (no numstat line,
+ * on-disk blob equal to the stored one) are dropped. More than MAX_WORKTREE_FILES uncommitted + untracked entries
+ * fail with GIT_FAILED before anything is hashed or read.
  */
-async function worktreeFiles(gitPath: string, worktree: string, mergeBase: string, compareSha: string): Promise<FileChange[]> {
+async function worktreeFiles(
+  gitPath: string, worktree: string, mergeBase: string, compareSha: string, gitlinks: FileChange[],
+): Promise<FileChange[]> {
   const tools = await workingTreeArgs(gitPath, worktree);
   const run = (args: string[]) => runGit({ gitPath, cwd: worktree, args: [...tools, ...args] });
   const diff = async (sha: string) => {
@@ -365,17 +387,22 @@ async function worktreeFiles(gitPath: string, worktree: string, mergeBase: strin
     run(['ls-files', '--others', '--exclude-standard', '-z']),
   ]);
 
+  const othersPaths = others.stdout.toString('utf8').split('\0').filter((p) => p !== '');
+  const changed = othersPaths.length + uncommittedAll.length;
+  if (changed > MAX_WORKTREE_FILES) {
+    throw new HostError('GIT_FAILED', `${changed} changed files in the worktree: too many to include (check .gitignore)`);
+  }
+
   // Only files and symlinks: an untracked nested repo is listed as `dir/`.
-  const untracked: Array<{ path: string; st: Stats }> = [];
-  for (const path of others.stdout.toString('utf8').split('\0')) {
-    if (path === '') continue;
+  const untracked: Array<{ path: string; st: Stats; readable: boolean }> = [];
+  for (const path of othersPaths) {
     let st: Stats;
     try {
       st = lstatSync(join(worktree, path));
     } catch {
       continue; // removed since git listed it
     }
-    if (st.isFile() || st.isSymbolicLink()) untracked.push({ path, st });
+    if (st.isFile() || st.isSymbolicLink()) untracked.push({ path, st, readable: readable(join(worktree, path), st) });
   }
 
   // Deleted files (status D) are not on disk and are never hashed.
@@ -384,7 +411,7 @@ async function worktreeFiles(gitPath: string, worktree: string, mergeBase: strin
     if (e.file.status !== 'D' && (!e.hasNumstat || ALL_ZERO.test(e.file.newBlob))) toHash.add(e.file.path);
   }
   for (const e of uncommittedAll) if (e.file.status !== 'D') toHash.add(e.file.path);
-  for (const u of untracked) toHash.add(u.path);
+  for (const u of untracked) if (u.readable) toHash.add(u.path);
   // A file can vanish while this runs (an editor's atomic save, a build): its hash is null. A vanished tracked file
   // reads as deleted on disk (all-zero newBlob, status as the diff gave it); a vanished untracked file is dropped.
   const hashPaths = [...toHash];
@@ -408,13 +435,19 @@ async function worktreeFiles(gitPath: string, worktree: string, mergeBase: strin
   for (const f of uncommitted) {
     if (!listed.has(f.path)) files.push({ ...withDisk(f), uncommitted: 'reverted' });
   }
-  for (const { path, st } of untracked) {
+  for (const { path, st, readable: canRead } of untracked) {
     if (listed.has(path) || uncommittedPaths.has(path)) continue; // e.g. `git rm --cached`: already listed as D
+    if (!canRead) {
+      files.push({ path, oldPath: null, status: 'A', additions: null, deletions: 0, oldBlob: zero, newBlob: zero, uncommitted: 'untracked' });
+      continue;
+    }
     const newBlob = onDisk.get(path);
     const additions = newBlob == null ? undefined : untrackedAdditions(join(worktree, path), st);
     if (newBlob == null || additions === undefined) continue; // vanished since git listed it
     files.push({ path, oldPath: null, status: 'A', additions, deletions: 0, oldBlob: zero, newBlob, uncommitted: 'untracked' });
   }
+  const all = new Set(files.map((f) => f.path));
+  for (const g of gitlinks) if (!all.has(g.path)) files.push(g);
   return files;
 }
 
@@ -446,6 +479,22 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
   async function listFiles(r: Repo, rangeArgs: string[]): Promise<FileChange[]> {
     const out = await r.git(['diff', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, ...rangeArgs, '--']);
     return parseRawNumstat(out.stdout);
+  }
+
+  /**
+   * Committed submodule pointer changes between mergeBase and compareSha, as the committed-only list has them.
+   * The working-tree diffs pass `--ignore-submodules=all`, which hides these too; this tree-to-tree diff reads no
+   * working tree, so it needs no such flag.
+   */
+  async function committedGitlinks(r: Repo, mergeBase: string, compareSha: string): Promise<FileChange[]> {
+    const raw = await r.git(['diff', '--raw', '-z', '--no-abbrev', ...DIFF_FLAGS, mergeBase, compareSha, '--']);
+    const paths = gitlinkPaths(raw.stdout);
+    if (paths.length === 0) return [];
+    const wanted = new Set(paths);
+    const out = await r.git([
+      '--literal-pathspecs', 'diff', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, mergeBase, compareSha, '--', ...paths,
+    ]);
+    return parseRawNumstat(out.stdout).filter((f) => wanted.has(f.path));
   }
 
   /** Runs `produce` unless this exact large diff is cached; only diffs above the large threshold are retained. */
@@ -735,7 +784,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
         const files = await listFiles(r, [`${baseSha}...${compareSha}`]);
         return { mergeBase, baseSha, compareSha, commits, files };
       }
-      const files = await worktreeFiles(r.cfg.gitPath, worktree, mergeBase, compareSha);
+      const files = await worktreeFiles(r.cfg.gitPath, worktree, mergeBase, compareSha, await committedGitlinks(r, mergeBase, compareSha));
       return { mergeBase, baseSha, compareSha, commits, files, worktreePath: worktree };
     },
 
