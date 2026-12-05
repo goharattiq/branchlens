@@ -12,6 +12,7 @@ import {
 import { createHandlers } from '../src/methods';
 import { saveConfig } from '../src/config';
 import { fixtureEnv, makeRepo, type TestRepo } from './fixture';
+import type { CompareSummary } from '../../shared/types';
 
 const cleanups: string[] = [];
 afterAll(() => {
@@ -309,6 +310,11 @@ describe('read-only guarantees', () => {
       (cwd) => countChanges('git', cwd),
       (cwd) => hashOnDisk('git', cwd, ['a.txt', 'b.txt', 'untracked.txt']),
       (cwd) => workingTreeDiff(cwd, sha),
+      async (cwd) => {
+        const compare = cwd === repo.dir ? 'develop' : 'feature';
+        const sum = await handlers.compareSummary({ repo: repoId, base: 'develop', compare, worktreePath: cwd });
+        expect((sum as CompareSummary).files.map((f) => f.path)).toEqual(['untracked.txt']); // a.txt is stat-only
+      },
     ];
     for (const cwd of copies) {
       for (const action of actions) await action(cwd);
@@ -391,6 +397,7 @@ describe('read-only guarantees', () => {
       () => countChanges('git', repo.dir),
       () => hashOnDisk('git', repo.dir, ['a.txt', 'b.txt', '.gitattributes']),
       () => workingTreeDiff(repo.dir, sha),
+      () => handlers.compareSummary({ repo: repoId, base: 'develop', compare: 'develop', worktreePath: repo.dir }),
     ];
     for (const action of actions) {
       await action();

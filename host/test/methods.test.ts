@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createHandlers, EMPTY_TREE, parseGitVersion, validateRef, versionAtLeast } from '../src/methods';
 import { DIFF_FLAGS, HostError } from '../src/git';
 import { loadConfig, saveConfig } from '../src/config';
@@ -671,6 +671,155 @@ describe('listWorktrees', () => {
 
   it('rejects a missing repo parameter', async () => {
     expect(await code(wh.listWorktrees({}))).toBe('BAD_PARAMS');
+  });
+});
+
+describe('compareSummary: worktree', () => {
+  const ZERO = '0'.repeat(40);
+  let wRepo: TestRepo;
+  let wWork: string;
+  let wRepoId: string;
+  let wh: Handlers;
+  let wt: string; // linked worktree on `feature`
+  let det: string; // detached worktree at the feature commit
+  let featureSha: string;
+  let sum: CompareSummary;
+  const inWt = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: wt, encoding: 'utf8', env: fixtureEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+  const onDisk = (rel: string, text: string | Buffer) => {
+    mkdirSync(dirname(join(wt, rel)), { recursive: true });
+    writeFileSync(join(wt, rel), text);
+  };
+  const byPath = (s: CompareSummary) => new Map(s.files.map((f) => [f.path, f]));
+  const call = (params: object) => wh.compareSummary({ repo: wRepoId, base: 'develop', ...params });
+
+  beforeAll(async () => {
+    wRepo = await makeRepo();
+    wWork = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-wtsum-')));
+    const realDir = realpathSync(wRepo.dir);
+    wRepoId = join(realDir, '.git');
+    const cfg = join(wWork, 'config.json');
+    saveConfig(cfg, { roots: [realDir], gitPath: 'git' });
+    wh = createHandlers({ configFile: cfg });
+
+    for (const f of ['a-kept.txt', 'edit-branch.txt', 'gone.txt', 'rev.txt', 'stat.txt', 'untouched.txt']) {
+      wRepo.write(f, `${f}\n`);
+    }
+    const base = wRepo.commit('base');
+    wt = join(wWork, 'feature-wt');
+    wRepo.git('worktree', 'add', '-q', '-b', 'feature', wt, base);
+    for (const f of ['a-kept.txt', 'edit-branch.txt', 'gone.txt', 'rev.txt']) onDisk(f, `${f}\nbranch\n`);
+    onDisk('added.txt', 'added\n');
+    inWt('add', '-A');
+    inWt('commit', '-q', '-m', 'feature work');
+    featureSha = inWt('rev-parse', 'HEAD').trim();
+    det = join(wWork, 'detached-wt');
+    wRepo.git('worktree', 'add', '-q', '--detach', det, featureSha);
+
+    // Stat-only changes (same bytes, future mtime); `a-kept.txt` sorts before the real edits.
+    const future = new Date(Date.now() + 120_000);
+    utimesSync(join(wt, 'a-kept.txt'), future, future);
+    utimesSync(join(wt, 'stat.txt'), future, future);
+    onDisk('edit-branch.txt', 'edit-branch.txt\nbranch\ndisk\n'); // committed on branch, edited again
+    onDisk('untouched.txt', 'untouched.txt\ndisk\n'); // branch didn't touch it
+    onDisk('rev.txt', 'rev.txt\n'); // back to merge-base content
+    rmSync(join(wt, 'gone.txt')); // branch changed it, deleted on disk
+    rmSync(join(wt, 'added.txt')); // branch added it, deleted on disk
+    onDisk(SPACE_FILE, 'spaced\nline'); // no trailing newline: 2 lines
+    onDisk('big.log', 'x'.repeat(99) + '\n'.repeat(1) + 'y'.repeat(1_000_000)); // text, over TOO_LARGE_BYTES
+    onDisk('blob.bin', Buffer.from([0x61, 0x00, 0x62, 0x0a]));
+    onDisk('empty.txt', '');
+    symlinkSync('/etc/hosts', join(wt, 'outside-link'));
+    mkdirSync(join(wt, 'nested'));
+    execFileSync('git', ['init', '-q'], { cwd: join(wt, 'nested'), env: fixtureEnv() });
+    writeFileSync(join(wt, 'nested', 'n.txt'), 'n\n');
+
+    sum = (await call({ compare: 'feature', worktreePath: wt })) as CompareSummary;
+  });
+  afterAll(() => {
+    rmSync(wRepo.dir, { recursive: true, force: true });
+    rmSync(wWork, { recursive: true, force: true });
+  });
+
+  it('echoes the real worktree path and keeps the committed commits list', async () => {
+    const committed = (await call({ compare: 'feature' })) as CompareSummary;
+    expect('worktreePath' in committed).toBe(false);
+    expect(sum.worktreePath).toBe(realpathSync(wt));
+    expect(sum.commits).toEqual(committed.commits);
+    expect([sum.mergeBase, sum.baseSha, sum.compareSha]).toEqual([committed.mergeBase, committed.baseSha, committed.compareSha]);
+  });
+
+  it('lists exactly the committed, uncommitted, reverted and untracked files', () => {
+    expect(sum.files.map((f) => f.path).sort()).toEqual([
+      SPACE_FILE, 'a-kept.txt', 'added.txt', 'big.log', 'blob.bin', 'edit-branch.txt', 'empty.txt', 'gone.txt',
+      'outside-link', 'rev.txt', 'untouched.txt',
+    ].sort());
+  });
+
+  it('marks edits on top of the branch, and edits to files the branch did not touch, as modified', () => {
+    const f = byPath(sum);
+    expect(f.get('edit-branch.txt')).toMatchObject({ status: 'M', additions: 2, deletions: 0, uncommitted: 'modified' });
+    expect(f.get('untouched.txt')).toMatchObject({ status: 'M', additions: 1, deletions: 0, uncommitted: 'modified' });
+    expect(f.get('edit-branch.txt')!.oldBlob).toBe(wRepo.git('rev-parse', 'develop:edit-branch.txt').trim());
+  });
+
+  it('gives on-disk files their git hash-object blob', () => {
+    const f = byPath(sum);
+    for (const p of ['edit-branch.txt', 'untouched.txt', SPACE_FILE, 'big.log', 'blob.bin', 'empty.txt']) {
+      expect(f.get(p)!.newBlob).toBe(inWt('hash-object', '--no-filters', '--', p).trim());
+    }
+  });
+
+  it('lists a file whose uncommitted edit undoes the branch change as reverted, counted from the uncommitted diff', () => {
+    expect(byPath(sum).get('rev.txt')).toEqual({
+      path: 'rev.txt', oldPath: null, status: 'M', additions: 0, deletions: 1, uncommitted: 'reverted',
+      oldBlob: inWt('rev-parse', 'feature:rev.txt').trim(), newBlob: inWt('hash-object', '--no-filters', 'rev.txt').trim(),
+    });
+  });
+
+  it('keeps deleted-on-disk files with an all-zero newBlob', () => {
+    const f = byPath(sum);
+    expect(f.get('gone.txt')).toMatchObject({ status: 'D', deletions: 1, newBlob: ZERO, uncommitted: 'modified' });
+    expect(f.get('added.txt')).toMatchObject({ status: 'D', deletions: 1, newBlob: ZERO, uncommitted: 'reverted' });
+  });
+
+  it('ignores stat-only changes (same bytes, newer mtime)', () => {
+    const f = byPath(sum);
+    expect(f.has('stat.txt')).toBe(false);
+    const kept = f.get('a-kept.txt')!;
+    expect(kept).toMatchObject({ status: 'M', additions: 1, deletions: 0 });
+    expect('uncommitted' in kept).toBe(false);
+    expect(kept.newBlob).toBe(inWt('rev-parse', 'feature:a-kept.txt').trim());
+  });
+
+  it('lists untracked files literally as added, with line counts or null for binary and too-large files', () => {
+    const f = byPath(sum);
+    const untracked = { status: 'A', oldPath: null, oldBlob: ZERO, deletions: 0, uncommitted: 'untracked' };
+    expect(f.get(SPACE_FILE)).toMatchObject({ ...untracked, path: SPACE_FILE, additions: 2 });
+    expect(f.get('empty.txt')).toMatchObject({ ...untracked, additions: 0 });
+    expect(f.get('blob.bin')).toMatchObject({ ...untracked, additions: null });
+    expect(f.get('big.log')).toMatchObject({ ...untracked, additions: null });
+  });
+
+  it('hashes an untracked symlink as its link text, never reading the target', () => {
+    const link = byPath(sum).get('outside-link')!;
+    const linkBlob = execFileSync('git', ['hash-object', '--stdin'], { input: '/etc/hosts', encoding: 'utf8' }).trim();
+    expect(link).toMatchObject({ status: 'A', uncommitted: 'untracked', additions: 1, deletions: 0, newBlob: linkBlob });
+  });
+
+  it('accepts a detached worktree compared by its full sha', async () => {
+    writeFileSync(join(det, 'untouched.txt'), 'untouched.txt\ndetached\n');
+    const d = (await call({ compare: featureSha, worktreePath: det })) as CompareSummary;
+    expect(d.worktreePath).toBe(realpathSync(det));
+    expect(byPath(d).get('untouched.txt')).toMatchObject({ uncommitted: 'modified', additions: 1 });
+    expect(byPath(d).get('rev.txt')).not.toHaveProperty('uncommitted');
+  });
+
+  it('rejects a worktree that does not have the compare ref checked out, or is not a worktree', async () => {
+    expect(await code(call({ compare: 'feature', worktreePath: wRepo.dir }))).toBe('BAD_PARAMS'); // HEAD is develop
+    expect(await code(call({ compare: 'feature', worktreePath: '/tmp' }))).toBe('BAD_PARAMS');
+    expect(await code(call({ compare: 'feature', worktreePath: 'relative/wt' }))).toBe('BAD_PARAMS');
+    expect(await code(call({ compare: 'feature', worktreePath: 42 }))).toBe('BAD_PARAMS');
   });
 });
 

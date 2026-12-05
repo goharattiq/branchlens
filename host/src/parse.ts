@@ -59,6 +59,64 @@ export function parseRawNumstat(z: Buffer): FileChange[] {
   return files;
 }
 
+/** One entry of a working-tree diff; `hasNumstat` is false for raw records git gave no `--numstat` line. */
+export interface WorkingTreeChange {
+  file: FileChange;
+  hasNumstat: boolean;
+}
+
+/**
+ * Parses `git diff --raw --numstat -M -z --no-abbrev <sha>` run against a working tree with
+ * `diff.autoRefreshIndex=false`. There a stat-only-dirty file (newer mtime, same bytes) gets a raw record with an
+ * all-zero new blob but **no** numstat line, so records are paired by (new) path, not by position. A raw record
+ * without a numstat line gets 0/0 counts (git found no textual change) and `hasNumstat: false`.
+ */
+export function parseRawNumstatByPath(z: Buffer): WorkingTreeChange[] {
+  const tokens = z.toString('utf8').split('\0');
+  if (tokens[tokens.length - 1] === '') tokens.pop();
+
+  let i = 0;
+  const raws: RawRecord[] = [];
+  while (i < tokens.length && tokens[i].startsWith(':')) {
+    const [, , oldBlob, newBlob, statusField] = tokens[i++].split(' ');
+    const status = statusField[0] as FileStatus;
+    const oldPath = status === 'R' || status === 'C' ? tokens[i++] : null;
+    raws.push({ status, path: tokens[i++], oldPath, oldBlob, newBlob });
+  }
+
+  const counts = new Map<string, { additions: number | null; deletions: number | null }>();
+  while (i < tokens.length) {
+    const tokenText = tokens[i++];
+    const firstTab = tokenText.indexOf('\t');
+    const secondTab = tokenText.indexOf('\t', firstTab + 1);
+    const add = tokenText.slice(0, firstTab);
+    const del = tokenText.slice(firstTab + 1, secondTab);
+    let path = tokenText.slice(secondTab + 1);
+    // Renames/copies emit an empty path field followed by separate old and new path tokens.
+    if (path === '') {
+      path = tokens[i + 1];
+      i += 2;
+    }
+    counts.set(path, { additions: add === '-' ? null : Number(add), deletions: del === '-' ? null : Number(del) });
+  }
+
+  return raws.map((raw) => {
+    const c = counts.get(raw.path);
+    return {
+      file: {
+        path: raw.path,
+        oldPath: raw.oldPath,
+        status: raw.status,
+        additions: c ? c.additions : 0,
+        deletions: c ? c.deletions : 0,
+        oldBlob: raw.oldBlob,
+        newBlob: raw.newBlob,
+      },
+      hasNumstat: c !== undefined,
+    };
+  });
+}
+
 export function parseLog(out: string): Commit[] {
   const commits: Commit[] = [];
   for (const record of out.split('\x1e')) {

@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { DIFF_FLAGS } from '../src/git';
-import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs, parseWorktreeList } from '../src/parse';
+import {
+  FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRawNumstatByPath, parseRefs, parseWorktreeList,
+} from '../src/parse';
 import { makeRepo, type TestRepo } from './fixture';
 
 const ZERO = '0'.repeat(40);
@@ -127,6 +129,42 @@ describe('parseRawNumstat', () => {
 
   it('returns an empty list for empty output', () => {
     expect(parseRawNumstat(Buffer.alloc(0))).toEqual([]);
+  });
+});
+
+describe('parseRawNumstatByPath', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+
+  it('pairs numstat with raw records by path, flagging raw records that have no numstat line', () => {
+    // Stat-only-dirty `a.txt` (zero new blob, no numstat line) sorts first: positional pairing would misalign.
+    const z = Buffer.from([
+      `:100644 100644 ${A} ${ZERO} M`, 'a.txt',
+      `:100644 100644 ${A} ${ZERO} M`, 'b c.txt',
+      `:100644 100644 ${A} ${B} R090`, 'old.txt', 'new.txt',
+      `:100644 000000 ${A} ${ZERO} D`, 'gone.txt',
+      '3\t1\tb c.txt',
+      '1\t1\t', 'old.txt', 'new.txt',
+      '0\t2\tgone.txt',
+      '',
+    ].join('\0'));
+    expect(parseRawNumstatByPath(z)).toEqual([
+      { file: { path: 'a.txt', oldPath: null, status: 'M', additions: 0, deletions: 0, oldBlob: A, newBlob: ZERO }, hasNumstat: false },
+      { file: { path: 'b c.txt', oldPath: null, status: 'M', additions: 3, deletions: 1, oldBlob: A, newBlob: ZERO }, hasNumstat: true },
+      { file: { path: 'new.txt', oldPath: 'old.txt', status: 'R', additions: 1, deletions: 1, oldBlob: A, newBlob: B }, hasNumstat: true },
+      { file: { path: 'gone.txt', oldPath: null, status: 'D', additions: 0, deletions: 2, oldBlob: A, newBlob: ZERO }, hasNumstat: true },
+    ]);
+  });
+
+  it('keeps null counts for binary numstat lines', () => {
+    const z = Buffer.from([`:100644 100644 ${A} ${B} M`, 'bin.dat', '-\t-\tbin.dat', ''].join('\0'));
+    expect(parseRawNumstatByPath(z)).toEqual([
+      { file: { path: 'bin.dat', oldPath: null, status: 'M', additions: null, deletions: null, oldBlob: A, newBlob: B }, hasNumstat: true },
+    ]);
+  });
+
+  it('returns an empty list for empty output', () => {
+    expect(parseRawNumstatByPath(Buffer.alloc(0))).toEqual([]);
   });
 });
 
