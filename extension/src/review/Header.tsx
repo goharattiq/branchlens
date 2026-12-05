@@ -118,7 +118,10 @@ function WorktreesButton({ count, worktrees, error, base, onOpen }: {
 }
 
 export function Header(p: HeaderProps) {
-  const worktreeCount = p.currentRepo?.worktrees?.length ?? 0;
+  // The loaded list is current (re-read on Refresh); the repo scan's list only until it arrives.
+  const worktreeCount = p.worktrees
+    ? p.worktrees.filter((w) => !w.isMain).length
+    : p.currentRepo?.worktrees?.length ?? 0;
   const openWorktree = (w: Worktree) => {
     const ref = w.branch ?? w.head;
     if (!ref) return;

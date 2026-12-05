@@ -1,5 +1,8 @@
 import { Icon } from '../ui/Icon';
 
+/** Most changed files the helper will include (its MAX_WORKTREE_FILES); above it, "Include them" is not offered. */
+export const MAX_UNCOMMITTED_FILES = 3000;
+
 export interface UncommittedBannerProps {
   /** The compare's working copy and its count of changed files, when it has any. */
   changes: { path: string; count: number } | null;
@@ -20,6 +23,8 @@ export function UncommittedBanner({ changes, include, included, notice, onChange
     body = <><span>Uncommitted changes included</span> · {hide}</>;
   } else if (include && notice) {
     body = <><span>{notice}</span> · {hide}</>;
+  } else if (!include && changes && changes.count > MAX_UNCOMMITTED_FILES) {
+    body = <span>{`${changes.count} files have uncommitted changes — too many to include`}</span>;
   } else if (!include && changes) {
     const n = changes.count;
     body = (

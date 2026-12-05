@@ -36,7 +36,10 @@ export function FilesPane({ summary, repoId, base, compare, view, onProgress }: 
     if (fullBranch) void publishCurrentFiles(repoId, summary.files.filter((f) => !f.uncommitted));
   }, [fullBranch, repoId, summary.files]);
   const worktreePath = summary.worktreePath;
-  const worktree = useMemo(() => (worktreePath ? { path: worktreePath, compare } : undefined), [worktreePath, compare]);
+  // The sha the summary was read at, not the branch name: after a commit in that worktree the helper then refuses
+  // (BAD_PARAMS → "This worktree changed — Refresh") instead of diffing disk against the old file list.
+  const compareSha = summary.compareSha;
+  const worktree = useMemo(() => (worktreePath ? { path: worktreePath, compare: compareSha } : undefined), [worktreePath, compareSha]);
 
   if (fullBranch) {
     return (

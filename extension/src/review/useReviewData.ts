@@ -107,8 +107,14 @@ export function useReviewData(state: UrlState): ReviewData {
   // New local commits show up when the user comes back from their terminal or editor. The old data stays on
   // screen while the reload runs (results are keyed by repo/base/compare, which do not change).
   const lastVisibleRefresh = useRef(0);
-  /** Refresh on coming back, at most once per VISIBLE_REFRESH_MS (focus and visibilitychange often fire together). */
+  /** compareSummary requests not settled yet (a worktree summary can take a while on a big working tree). */
+  const summariesInFlight = useRef(0);
+  /**
+   * Refresh on coming back, at most once per VISIBLE_REFRESH_MS (focus and visibilitychange often fire together),
+   * and not while a summary is still being read: that would only queue another full read behind it.
+   */
   const refreshOnReturn = useCallback(() => {
+    if (summariesInFlight.current > 0) return;
     const now = Date.now();
     if (now - lastVisibleRefresh.current < VISIBLE_REFRESH_MS) return;
     lastVisibleRefresh.current = now;
@@ -221,6 +227,7 @@ export function useReviewData(state: UrlState): ReviewData {
 
   const setIncludeUncommitted = useCallback((on: boolean) => {
     if (!includeKey) return;
+    if (on) setLost(null); // turning it on is a request to try the worktree, even after a fallback
     setIncludeStore((cur) => ({ ...cur, [includeKey]: on }));
     void (async () => {
       try {
@@ -265,6 +272,9 @@ export function useReviewData(state: UrlState): ReviewData {
         },
       )
       : hostClient.call<CompareSummary>('compareSummary', plain);
+    summariesInFlight.current++;
+    // Counted until it settles, even if this effect is cleaned up first: the host is still working on it.
+    void load.finally(() => { summariesInFlight.current--; }).catch(() => {});
     load.then(
       (s) => { if (alive) setSummaryRes({ key: summaryKey, value: s }); },
       (e) => { if (alive) setSummaryErr({ key: summaryKey, value: toRpcError(e) }); },

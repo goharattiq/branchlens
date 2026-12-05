@@ -43,6 +43,19 @@ describe('Header worktrees button', () => {
     expect(b.textContent).toContain('1');
   });
 
+  it('counts the loaded linked worktrees once listed, not the page-load scan', () => {
+    const main: Worktree = { ...wt, path: '/p/a', isMain: true, branch: 'main' };
+    const second: Worktree = { ...wt, path: '/w/g', branch: 'other' };
+    const { rerender } = render(<Header {...props({ currentRepo: repo(['/w/f']), worktreesSupported: true, worktrees: null })} />);
+    expect(screen.getByRole('button', { name: 'Worktrees (1)' })).toBeTruthy(); // not loaded yet: the scan's count
+    rerender(<Header {...props({ currentRepo: repo(['/w/f']), worktreesSupported: true, worktrees: [main, wt, second] })} />);
+    expect(screen.getByRole('button', { name: 'Worktrees (2)' })).toBeTruthy();
+    rerender(<Header {...props({ currentRepo: repo([]), worktreesSupported: true, worktrees: [main, wt] })} />);
+    expect(screen.getByRole('button', { name: 'Worktrees (1)' })).toBeTruthy(); // added since the scan
+    rerender(<Header {...props({ currentRepo: repo(['/w/f']), worktreesSupported: true, worktrees: [main] })} />);
+    expect(screen.queryByRole('button', { name: /Worktrees/ })).toBeNull(); // removed since the scan
+  });
+
   it('has no button when the repo has no linked worktrees, or the helper predates the feature', () => {
     const { rerender } = render(<Header {...props({ currentRepo: repo([]), worktreesSupported: true })} />);
     expect(screen.queryByRole('button', { name: /Worktrees/ })).toBeNull();

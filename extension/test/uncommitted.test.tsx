@@ -173,6 +173,63 @@ describe('uncommitted: page', () => {
     await waitFor(() => expect(calls('compareSummary').some((c, i) => i >= before + 1 && c[1].worktreePath === WT)).toBe(true));
   });
 
+  it('Include them after a fallback and Hide them tries the worktree again', async () => {
+    setup({ include: true });
+    handlers.compareSummary = (p) => {
+      if (p.worktreePath) throw new RpcError('BAD_PARAMS', 'worktree HEAD is not feature');
+      return committed;
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('That worktree no longer has feature checked out.');
+    await user.click(screen.getByRole('button', { name: 'Hide them' }));
+    const include = await screen.findByRole('button', { name: 'Include them' });
+    const before = calls('compareSummary').length;
+    await user.click(include);
+    await waitFor(() => expect(calls('compareSummary').slice(before).some((c) => c[1].worktreePath === WT)).toBe(true));
+  });
+
+  it('offers no Include button when the worktree has more than 3,000 changed files', async () => {
+    setup();
+    handlers.listWorktrees = () => [wtRow({ path: '/p/alpha', isMain: true, branch: 'main', changedFiles: 9 }), wtRow({ changedFiles: 3001 })];
+    render(<App />);
+    expect(await screen.findByText('3001 files have uncommitted changes — too many to include')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Include them' })).toBeNull();
+    cleanup();
+
+    setup();
+    handlers.listWorktrees = () => [wtRow({ changedFiles: 3000 })];
+    render(<App />);
+    expect(await screen.findByRole('button', { name: 'Include them' })).toBeTruthy();
+  });
+
+  it('skips a focus or visibility refresh while a summary request is still in flight', async () => {
+    setup({ include: true });
+    let finish: (s: CompareSummary) => void = () => {};
+    handlers.compareSummary = () => new Promise<CompareSummary>((res) => { finish = res; });
+    render(<App />);
+    await waitFor(() => expect(calls('compareSummary')).toHaveLength(1));
+    fireEvent(window, new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls('compareSummary')).toHaveLength(1);
+    finish(withDisk);
+    await screen.findByText('Uncommitted changes included');
+    handlers.compareSummary = () => withDisk;
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(calls('compareSummary')).toHaveLength(2));
+  });
+
+  it('asks for card diffs and file content at the summary compareSha, so a commit after load is caught', async () => {
+    setup({ include: true });
+    render(<App />);
+    await screen.findByTestId('card-edited.ts');
+    await waitFor(() => expect(calls('fileDiff').some((c) => c[1].path === 'edited.ts')).toBe(true));
+    const edited = calls('fileDiff').find((c) => c[1].path === 'edited.ts')![1];
+    expect(edited).toMatchObject({ to: 'WORKTREE', worktreePath: WT, compare: CS });
+    expect(calls('compareSummary').at(-1)![1]).toMatchObject({ compare: 'feature', worktreePath: WT });
+  });
+
   it('re-reads the summary on window focus only while the switch is on', async () => {
     setup();
     render(<App />);
