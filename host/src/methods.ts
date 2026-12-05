@@ -261,6 +261,10 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true };
     },
 
+    async listWorktrees(): Promise<never> {
+      throw new HostError('UNKNOWN_METHOD', 'listWorktrees is not implemented yet');
+    },
+
     async getRoots(): Promise<string[]> {
       return roots(loadConfig(ctx.configFile));
     },

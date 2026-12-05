@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { DIFF_FLAGS } from '../src/git';
-import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs } from '../src/parse';
+import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs, parseWorktreeList } from '../src/parse';
 import { makeRepo, type TestRepo } from './fixture';
 
 const ZERO = '0'.repeat(40);
@@ -200,5 +200,55 @@ describe('parseRefs', () => {
     expect(dev.kind).toBe('local');
     expect(dev.worktreePath).not.toBeNull();
     expect(branches.find((b) => b.name === 'feature/TXT-2')!.worktreePath).toBeNull();
+  });
+});
+
+describe('parseWorktreeList', () => {
+  const HEAD_A = 'a'.repeat(40);
+  const HEAD_B = 'b'.repeat(40);
+  const HEAD_C = 'c'.repeat(40);
+  const HEAD_D = 'd'.repeat(40);
+  const HEAD_E = 'e'.repeat(40);
+
+  it('parses main, linked, detached, locked and prunable records', () => {
+    const text = [
+      `worktree /repo\nHEAD ${HEAD_A}\nbranch refs/heads/main\n`,
+      `worktree /repo-feat\nHEAD ${HEAD_B}\nbranch refs/heads/feat/x\n`,
+      `worktree /repo-detached\nHEAD ${HEAD_C}\ndetached\n`,
+      `worktree /repo-locked\nHEAD ${HEAD_D}\nbranch refs/heads/locked-a\nlocked\n`,
+      `worktree /repo-locked-reason\nHEAD ${HEAD_D}\nbranch refs/heads/locked-b\nlocked some reason\n`,
+      `worktree /repo-gone\nHEAD ${HEAD_E}\nbranch refs/heads/gone\nprunable gitdir file points to non-existent location\n`,
+    ].join('\n');
+
+    const entries = parseWorktreeList(text);
+    expect(entries).toHaveLength(6);
+    expect(entries[0]).toEqual({
+      path: '/repo', head: HEAD_A, branch: 'main', bare: false, locked: false, lockReason: null, prunable: false,
+    });
+    expect(entries[1].branch).toBe('feat/x');
+    expect(entries[1].path).toBe('/repo-feat');
+    expect(entries[2]).toMatchObject({ path: '/repo-detached', head: HEAD_C, branch: null });
+    expect(entries[3]).toMatchObject({ locked: true, lockReason: null });
+    expect(entries[4]).toMatchObject({ locked: true, lockReason: 'some reason' });
+    expect(entries[5]).toMatchObject({ prunable: true, locked: false });
+  });
+
+  it('keeps paths with spaces and unicode', () => {
+    const entries = parseWorktreeList(`worktree /work/my tree/ünï\nHEAD ${HEAD_A}\nbranch refs/heads/a\n`);
+    expect(entries.map((e) => e.path)).toEqual(['/work/my tree/ünï']);
+  });
+
+  it('parses a bare main entry', () => {
+    const entries = parseWorktreeList(`worktree /repo.git\nbare\n\nworktree /repo-wt\nHEAD ${HEAD_A}\nbranch refs/heads/main\n`);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({
+      path: '/repo.git', head: null, branch: null, bare: true, locked: false, lockReason: null, prunable: false,
+    });
+  });
+
+  it('returns no extra entries for empty input or trailing blank lines', () => {
+    expect(parseWorktreeList('')).toEqual([]);
+    expect(parseWorktreeList('\n')).toEqual([]);
+    expect(parseWorktreeList(`worktree /repo\nHEAD ${HEAD_A}\nbranch refs/heads/main\n\n\n`)).toHaveLength(1);
   });
 });

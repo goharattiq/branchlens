@@ -6,7 +6,7 @@ export type ErrorCode = 'NOT_IN_ROOTS' | 'REPO_NOT_FOUND' | 'BAD_REF' | 'NO_MERG
   | 'GIT_FAILED' | 'TIMEOUT' | 'UNKNOWN_METHOD' | 'BAD_PARAMS';
 export type MethodName = 'getRoots' | 'addRoot' | 'removeRoot' | 'discoverRepos' | 'listBranches'
   | 'compareSummary' | 'fileDiff' | 'fileContent' | 'commitRangeSummary' | 'mergeCommitDiff'
-  | 'fetch' | 'hostInfo';
+  | 'fetch' | 'hostInfo' | 'listWorktrees';
 
 /** `remotes` is absent in repos cached by older versions of the extension. */
 export interface Repo {
@@ -21,11 +21,16 @@ export interface FileChange {
   path: string; oldPath: string | null; status: FileStatus;
   additions: number | null; deletions: number | null; // null = binary
   oldBlob: string; newBlob: string; // 40-hex; all-zero for absent side
+  /** Set on working-tree changes that are not committed yet; absent for committed changes. */
+  uncommitted?: UncommittedKind;
 }
+export type UncommittedKind = 'modified' | 'reverted' | 'untracked';
 export interface Commit { sha: string; parents: string[]; subject: string; body: string;
   authorName: string; authorTime: number; isMerge: boolean }
 export interface CompareSummary { mergeBase: string; baseSha: string; compareSha: string;
-  commits: Commit[]; files: FileChange[] }
+  commits: Commit[]; files: FileChange[];
+  /** Set when the summary includes the working tree of this worktree. */
+  worktreePath?: string }
 export interface FileDiffChunk { text: string; nextChunk: number | null }
 export type FileDiffResult = ({ kind: 'diff' } & FileDiffChunk) | { kind: 'tooLarge'; bytes: number };
 /** `fileContent`: the file's text, or why it can't be shown in full (over ~900 KB is `tooLarge`). */
@@ -34,4 +39,11 @@ export interface HostInfo {
   version: string; gitVersion: string; supportsRemergeDiff: boolean;
   /** `fileDiff`/`mergeCommitDiff` honour `ignoreWhitespace`; absent from helpers older than the option. */
   supportsIgnoreWhitespace?: boolean;
+  /** `listWorktrees` and `worktreePath` are available; absent from helpers older than the feature. */
+  supportsWorktrees?: true;
+}
+export interface Worktree {
+  path: string; isMain: boolean; branch: string | null; head: string | null;
+  locked: boolean; lockReason: string | null; prunable: boolean; missing: boolean;
+  ahead: number | null; behind: number | null; changedFiles: number | null; lastCommitTime: number | null;
 }

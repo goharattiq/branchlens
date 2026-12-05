@@ -102,3 +102,37 @@ export function parseRefs(out: string): Branch[] {
   }
   return branches;
 }
+
+export interface WorktreeEntry {
+  path: string; head: string | null; branch: string | null;
+  bare: boolean; locked: boolean; lockReason: string | null; prunable: boolean;
+}
+
+/** Parses `git worktree list --porcelain`: blank-line separated records of `key[ value]` lines. */
+export function parseWorktreeList(text: string): WorktreeEntry[] {
+  const entries: WorktreeEntry[] = [];
+  for (const record of text.split(/\r?\n\r?\n/)) {
+    let entry: WorktreeEntry | null = null;
+    for (const line of record.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) {
+        entry = { path: line.slice('worktree '.length), head: null, branch: null, bare: false, locked: false, lockReason: null, prunable: false };
+      } else if (entry === null || line === '') {
+        continue;
+      } else if (line.startsWith('HEAD ')) {
+        entry.head = line.slice('HEAD '.length);
+      } else if (line.startsWith('branch ')) {
+        const ref = line.slice('branch '.length);
+        entry.branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+      } else if (line === 'bare') {
+        entry.bare = true;
+      } else if (line === 'locked' || line.startsWith('locked ')) {
+        entry.locked = true;
+        entry.lockReason = line.length > 'locked '.length ? line.slice('locked '.length) : null;
+      } else if (line === 'prunable' || line.startsWith('prunable ')) {
+        entry.prunable = true;
+      }
+    }
+    if (entry !== null) entries.push(entry);
+  }
+  return entries;
+}
