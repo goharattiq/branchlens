@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BranchList, CompareSummary, Repo, Worktree } from '../../../shared/types';
 import { hostClient, RpcError } from '../lib/hostClient';
+import { pickDefaults } from '../lib/defaults';
 import { useWorktreesSupported } from '../lib/helperInfo';
 import { storage } from '../lib/storage';
 import { pruneViewed } from '../lib/viewed';
@@ -144,14 +145,18 @@ export function useReviewData(state: UrlState): ReviewData {
   }, [repo, reload]);
 
   // Worktrees, alongside the branches: same triggers (page load, repo change, Refresh, Fetch), plus the base,
-  // which the ahead/behind counts are measured against. Opening the panel reads this; it never refetches.
-  const worktreesKey = `${repo}\0${base}`;
-  const wantWorktrees = worktreesSupported && !!repo && !!base;
+  // which the ahead/behind counts are measured against. They wait for the branches so the base has had its
+  // chance to resolve; with no base to be had they load without one (ahead/behind come back null) rather than
+  // leave the panel waiting. Opening the panel reads this; it never refetches.
+  const worktreesKey = `${repo}\0${base ?? ''}`;
+  const branchList = repo ? forKey(branchesRes, repo) : null;
+  const baseSettled = !!base || (!!branchList && pickDefaults(branchList, { compare }).base === null);
+  const wantWorktrees = worktreesSupported && !!repo && !!branchList && baseSettled;
   useEffect(() => {
     if (!wantWorktrees) return;
     let alive = true;
     setWorktreesErr(null);
-    hostClient.call<Worktree[]>('listWorktrees', { repo, base }).then(
+    hostClient.call<Worktree[]>('listWorktrees', base ? { repo, base } : { repo }).then(
       (list) => { if (alive) setWorktreesRes({ key: worktreesKey, value: list }); },
       (e) => { if (alive) setWorktreesErr({ key: worktreesKey, value: toRpcError(e).message }); },
     );

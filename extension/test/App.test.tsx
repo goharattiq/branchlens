@@ -652,6 +652,45 @@ describe('App: worktrees', () => {
     expect(location.search).toContain('tab=files');
   });
 
+  it('selecting a detached worktree row keeps compare on its sha', async () => {
+    withWorktrees(true);
+    const sha = 'd'.repeat(40);
+    handlers.listWorktrees = () => [{ ...wtRow, path: '/w/old', branch: null, head: sha }];
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
+    await user.click(await screen.findByRole('button', { name: 'Review (detached)' }));
+    await waitFor(() => expect(location.search).toContain(`compare=${sha}`));
+    await waitFor(() => expect(calls('compareSummary').some((c) => c[1].compare === sha)).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(location.search).toContain(`compare=${sha}`);
+    expect(location.search).toContain('tab=files');
+  });
+
+  it('with no resolvable base, lists worktrees without a base and the panel shows rows', async () => {
+    withWorktrees(true);
+    // Only one branch: nothing to be a base.
+    handlers.listBranches = () => ({ branches: [br('solo')], current: 'solo', originHead: null });
+    history.replaceState(null, '', `/?repo=${encodeURIComponent(repoA.id)}&tab=commits`);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
+    expect(await screen.findByText('/w/wip')).toBeTruthy();
+    expect(calls('listWorktrees')).toHaveLength(1);
+    expect(calls('listWorktrees')[0][1]).toEqual({ repo: repoA.id });
+  });
+
+  it('refetches worktrees when the base changes', async () => {
+    withWorktrees(true);
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(1));
+    await user.click(pickerButton('Base'));
+    await user.click(await screen.findByRole('option', { name: /^main/ }));
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(2));
+    expect(calls('listWorktrees')[1][1]).toEqual({ repo: repoA.id, base: 'main' });
+  });
+
   it('with a helper that lacks supportsWorktrees there is no button and no listWorktrees call', async () => {
     withWorktrees(false);
     render(<App />);

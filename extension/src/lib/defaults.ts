@@ -3,10 +3,17 @@ import type { BranchList } from '../../../shared/types';
 // Spec §7.1: origin/HEAD's target first (passed in separately), then these.
 const BASE_CANDIDATES = ['origin/main', 'origin/master', 'main', 'master', 'develop'];
 
-/** Is `name` a selectable ref in this repo? 'HEAD' counts only while HEAD is detached. */
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+
+/**
+ * Is `name` a selectable ref in this repo? 'HEAD' counts only while HEAD is detached. A full 40-hex sha
+ * counts too: it is what a detached worktree is reviewed by. The host resolves it (and answers BAD_REF
+ * for an unknown one, which the page shows).
+ */
 export function refExists(list: BranchList, name: string | undefined | null): name is string {
   if (!name) return false;
   if (name === 'HEAD') return list.current === null;
+  if (FULL_SHA.test(name)) return true;
   return list.branches.some((b) => b.name === name);
 }
 
