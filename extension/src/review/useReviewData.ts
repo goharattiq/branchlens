@@ -88,8 +88,12 @@ export function useReviewData(state: UrlState): ReviewData {
   const [worktreesRes, setWorktreesRes] = useState<Keyed<Worktree[]> | null>(null);
   const [worktreesErr, setWorktreesErr] = useState<Keyed<string> | null>(null);
   const [includeStore, setIncludeStore] = useState<Record<string, boolean> | null>(null);
-  /** The summary key whose worktree was refused (BAD_PARAMS), so it was re-read committed-only. */
-  const [lostKey, setLostKey] = useState<string | null>(null);
+  /** The summary key whose worktree request failed, so it was re-read committed-only, and why. */
+  const [lost, setLost] = useState<Keyed<string> | null>(null);
+  const lostRef = useRef(lost);
+  lostRef.current = lost;
+  /** Set by an explicit refresh: try a worktree that failed before again (a return to the tab doesn't). */
+  const retryWorktree = useRef(false);
   const [fetching, setFetching] = useState(false);
   const [fetchErr, setFetchErr] = useState<Keyed<RpcError> | null>(null);
   // Re-reading branches/commits keeps the old data on screen (it is keyed, so nothing clears), so the
@@ -97,7 +101,8 @@ export function useReviewData(state: UrlState): ReviewData {
   // it while true stops a second click piling on. It clears as soon as the re-read's results land.
   const [refreshing, setRefreshing] = useState(false);
 
-  const refresh = useCallback(() => { setRefreshing(true); setReload((n) => n + 1); }, []);
+  const reloadAll = useCallback(() => { setRefreshing(true); setReload((n) => n + 1); }, []);
+  const refresh = useCallback(() => { retryWorktree.current = true; reloadAll(); }, [reloadAll]);
 
   // New local commits show up when the user comes back from their terminal or editor. The old data stays on
   // screen while the reload runs (results are keyed by repo/base/compare, which do not change).
@@ -107,8 +112,8 @@ export function useReviewData(state: UrlState): ReviewData {
     const now = Date.now();
     if (now - lastVisibleRefresh.current < VISIBLE_REFRESH_MS) return;
     lastVisibleRefresh.current = now;
-    refresh();
-  }, [refresh]);
+    reloadAll();
+  }, [reloadAll]);
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') refreshOnReturn();
@@ -241,14 +246,21 @@ export function useReviewData(state: UrlState): ReviewData {
     let alive = true;
     setSummaryErr(null);
     const plain = { repo, base, compare };
-    const load = summaryWorktree
+    // After a failure for this key, only an explicit refresh (or a new key) tries the worktree again.
+    const tryWorktree = !!summaryWorktree && (retryWorktree.current || lostRef.current?.key !== summaryKey);
+    retryWorktree.current = false;
+    const load = tryWorktree
       ? hostClient.call<CompareSummary>('compareSummary', { ...plain, worktreePath: summaryWorktree }).then(
-        (s) => { if (alive) setLostKey(null); return s; },
+        (s) => { if (alive) setLost(null); return s; },
         async (e) => {
-          // The worktree moved on (branch switched, path gone): show the committed changes and say why.
-          if (toRpcError(e).code !== 'BAD_PARAMS') throw e;
+          // Whatever went wrong reading the disk (worktree moved on, git failed, too slow), the committed
+          // changes are still worth showing; the banner says why and keeps "Hide them" in reach.
+          const err = toRpcError(e);
+          const why = err.code === 'BAD_PARAMS'
+            ? `That worktree no longer has ${compare} checked out.`
+            : `Couldn't read uncommitted changes: ${err.message}`;
           const s = await hostClient.call<CompareSummary>('compareSummary', plain);
-          if (alive) setLostKey(summaryKey);
+          if (alive) setLost({ key: summaryKey, value: why });
           return s;
         },
       )
@@ -296,7 +308,7 @@ export function useReviewData(state: UrlState): ReviewData {
     worktreesError: wantWorktrees ? forKey(worktreesErr, worktreesKey) : null,
     worktreeChanges: workingCopy && changedFiles ? { path: workingCopy, count: changedFiles } : null,
     includeUncommitted, setIncludeUncommitted,
-    worktreeNotice: summary && lostKey === summaryKey ? `That worktree no longer has ${compare} checked out.` : null,
+    worktreeNotice: summary ? forKey(lost, summaryKey) : null,
     mergeBase: summary?.mergeBase ?? null,
     loading, error, discovering, fetching, refreshing,
     fetchError: repo ? forKey(fetchErr, repo) : null,

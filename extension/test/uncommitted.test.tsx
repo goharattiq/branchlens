@@ -137,6 +137,42 @@ describe('uncommitted: page', () => {
     expect(screen.queryByText('Something went wrong')).toBeNull();
   });
 
+  it('any other error from the worktree summary also falls back, says why, and Hide clears the flag', async () => {
+    setup({ include: true });
+    handlers.compareSummary = (p) => {
+      if (p.worktreePath) throw new RpcError('TIMEOUT', 'git status took too long');
+      return committed;
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByText("Couldn't read uncommitted changes: git status took too long")).toBeTruthy();
+    expect(await screen.findByTestId('card-committed.ts')).toBeTruthy();
+    expect(screen.queryByText('Something went wrong')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Hide them' }));
+    await waitFor(() => expect((data.includeUncommitted as any)[KEY]).toBe(false));
+  });
+
+  it('after a fallback, a focus refresh does not retry the worktree (one summary call, not two)', async () => {
+    setup({ include: true });
+    handlers.compareSummary = (p) => {
+      if (p.worktreePath) throw new RpcError('BAD_PARAMS', 'worktree HEAD is not feature');
+      return committed;
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('That worktree no longer has feature checked out.');
+    const before = calls('compareSummary').length;
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(calls('compareSummary').length).toBe(before + 1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls('compareSummary')).toHaveLength(before + 1);
+    expect(calls('compareSummary').at(-1)![1].worktreePath).toBeUndefined();
+    expect(screen.getByText('That worktree no longer has feature checked out.')).toBeTruthy();
+    // An explicit Refresh does try the worktree again.
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(calls('compareSummary').some((c, i) => i >= before + 1 && c[1].worktreePath === WT)).toBe(true));
+  });
+
   it('re-reads the summary on window focus only while the switch is on', async () => {
     setup();
     render(<App />);
@@ -271,6 +307,24 @@ describe('uncommitted: cards', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     // The card retries too, so it recovers even when the refresh brings the same newBlob back.
     await waitFor(() => expect(calls('fileDiff')).toHaveLength(2));
+  });
+
+  it('BAD_PARAMS from fileContent while expanding keeps the diff and says so in the expand controls', async () => {
+    refresh.mockReset();
+    const GAP = ['@@ -1,2 +1,2 @@', ' a', '-b', '+c', '@@ -20,2 +20,2 @@', ' d', '-e', '+f', ''].join('\n');
+    cardHost({
+      fileDiff: () => ({ kind: 'diff', text: GAP, nextChunk: null }),
+      fileContent: () => { throw new RpcError('BAD_PARAMS', 'worktree moved on'); },
+    });
+    const user = userEvent.setup();
+    render(card(fc('a.ts', { uncommitted: 'modified' })));
+    await screen.findByText('@@ -1,2 +1,2 @@');
+    await user.click(screen.getAllByRole('button', { name: /expand/i })[0]);
+    const msg = await screen.findByText(/This worktree changed/);
+    expect(msg.closest('td')!.textContent).toBe('This worktree changed — Refresh');
+    expect(screen.getByText('@@ -1,2 +1,2 @@')).toBeTruthy();
+    await user.click(within(msg.closest('td') as HTMLElement).getByRole('button', { name: 'Refresh' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('expanding context reads the file from disk, and again after an on-disk edit (new newBlob)', async () => {

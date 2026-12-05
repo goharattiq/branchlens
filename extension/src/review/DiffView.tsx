@@ -143,7 +143,7 @@ type Content =
   | { kind: 'loading' }
   | { kind: 'ready'; lines: string[] }
   | { kind: 'unavailable' }
-  | { kind: 'failed'; text: string; retry: boolean };
+  | { kind: 'failed'; text: string; retry: boolean; retryLabel?: string };
 
 const TOO_LARGE_TO_EXPAND: Content = { kind: 'failed', text: 'File too large to expand', retry: false };
 
@@ -227,7 +227,11 @@ function DiffViewInner(p: DiffViewProps) {
         setContent({ kind: 'ready', lines });
       } catch (e) {
         if (!alive.current) return;
-        if (onDisk && worktreeMoved(e)) { setContent({ kind: 'idle' }); setView({ kind: 'worktreeMoved' }); return; }
+        if (onDisk && worktreeMoved(e)) {
+          // Keep the diff on screen; the expand controls say why the context can't be read.
+          setContent({ kind: 'failed', text: 'This worktree changed —', retry: true, retryLabel: 'Refresh' });
+          return;
+        }
         setContent({ kind: 'failed', text: `Couldn't load file: ${errorMessage(e)}`, retry: true });
         return;
       } finally {
@@ -241,11 +245,16 @@ function DiffViewInner(p: DiffViewProps) {
   }, [hunks, content, repoId, file.path]);
 
   const retryExpand = useCallback(() => {
+    if (content.kind === 'failed' && content.retryLabel === 'Refresh') {
+      refresh?.();
+      setContent({ kind: 'idle' });
+      return;
+    }
     if (lastExpand.current) void expand(lastExpand.current.gap, lastExpand.current.dir);
-  }, [expand]);
+  }, [expand, content, refresh]);
 
   const controls: Controls = !canExpand || content.kind === 'unavailable' ? { kind: 'off' }
-    : content.kind === 'failed' ? { kind: 'message', text: content.text, retry: content.retry }
+    : content.kind === 'failed' ? { kind: 'message', text: content.text, retry: content.retry, retryLabel: content.retryLabel }
     : { kind: 'on' };
   const items = useMemo(
     () => (hunks ? buildItems(hunks, expansions, content.kind === 'ready' ? content.lines : null, mode, controls) : []),

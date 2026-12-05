@@ -11,8 +11,11 @@ const CONTEXT = 3;
 export interface GapExpansion { top: number; bottom: number }
 export type Expansions = Record<number, GapExpansion>;
 
-/** `retry`: the message comes with a Retry button (a failure that may go away, unlike "too large"). */
-export type Controls = { kind: 'on' } | { kind: 'off' } | { kind: 'message'; text: string; retry: boolean };
+/**
+ * `retry`: the message comes with a Retry button (a failure that may go away, unlike "too large");
+ * `retryLabel` names that button when it does something else than retry (default "Retry").
+ */
+export type Controls = { kind: 'on' } | { kind: 'off' } | { kind: 'message'; text: string; retry: boolean; retryLabel?: string };
 export type ExpandDir = 'up' | 'down' | 'all';
 
 export type Item =
@@ -20,7 +23,7 @@ export type Item =
   | { kind: 'line'; key: string; line: DiffLine }
   | { kind: 'pair'; key: string; left: DiffLine | null; right: DiffLine | null }
   | { kind: 'expand'; key: string; gap: number; hidden: number | null; dirs: ExpandDir[] }
-  | { kind: 'note'; key: string; text: string; retry: boolean }
+  | { kind: 'note'; key: string; text: string; retry: boolean; retryLabel?: string }
   /** Pre-flight: what was found in the block of lines that follows. */
   | { kind: 'finding'; key: string; findings: Finding[] };
 
@@ -84,7 +87,7 @@ export function buildItems(
         ];
         items.push({ kind: 'expand', key: `x${i}`, gap: i, hidden: known ? remaining : null, dirs });
       } else if (remaining > 0 && controls.kind === 'message') {
-        items.push({ kind: 'note', key: `x${i}`, text: controls.text, retry: controls.retry });
+        items.push({ kind: 'note', key: `x${i}`, text: controls.text, retry: controls.retry, retryLabel: controls.retryLabel });
       }
       for (let k = bottom - 1; k >= 0; k--) pushLine(`g${i}-${gap.toNew - k}`, ctx(gap, gap.toNew - k));
     }
