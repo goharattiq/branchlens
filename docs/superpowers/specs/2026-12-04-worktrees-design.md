@@ -206,3 +206,26 @@ flow stays the same:
   `scripts/make-demo-repo.sh` so its linked worktree has an uncommitted edit and an untracked file for e2e and
   screenshots.
 - README updates (Highlights table, "Repo" row) once each step ships.
+
+## As built (2026-12-05)
+
+Where the implementation departs from the text above, the code is right and this list wins:
+
+- **Untracked diffs never use `git diff --no-index`.** It follows a symlink that points at a folder and read a file
+  outside the worktree in review. The host builds the new-file patch itself from bytes read with `O_NOFOLLOW`
+  (symlinks: their link text), byte-identical to git's output.
+- **Working-tree git calls use `workingTreeArgs()`:** `-c core.fsmonitor=false`, every filter driver in config
+  neutralised (including an empty-named one), and `-c diff.autoRefreshIndex=false` — git 2.54 rewrote the index on
+  `git diff <sha>` despite `GIT_OPTIONAL_LOCKS=0`. Diffs and status also pass `--ignore-submodules=all`; committed
+  submodule pointer changes are merged back in from a tree-to-tree diff.
+- **Path checks:** one helper checks the parent folder's realpath and `lstat`s the leaf (symlinks are files, never
+  followed); `..`, `.`, empty segments, trailing `/`, absolute paths and any `.git` segment are refused. `fileContent`
+  and tracked `fileDiff` also require the path to be listed by `git ls-files --cached --others --exclude-standard`, so
+  ignored files are never served.
+- **Card requests pin `compare` to the summary's sha**, so a commit made after the page loaded gives "This worktree
+  changed — Refresh".
+- **Cap:** above 3,000 changed files the host refuses with a clear message and the banner doesn't offer "Include them".
+- **UI:** when included, the banner shows "Uncommitted changes included · Hide them"; any failure falls back to
+  committed-only with a notice. The Worktrees button is icon + count (the labelled button made the header wrap at
+  1280 px). Paths are shown in full (no `~`). Detached worktrees open with compare = their sha.
+- **Overview loading:** worktrees load with the branch list (page load, Refresh, Fetch), with or without a base.
