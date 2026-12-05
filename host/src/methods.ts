@@ -3,6 +3,7 @@ import {
   accessSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
   statSync, type Stats,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type {
   BranchList,
@@ -11,10 +12,12 @@ import type {
   FileContentResult,
   FileDiffResult,
   HostInfo,
+  ListDirsResult,
   MethodName,
   Worktree,
 } from '../../shared/types';
 import { expandHome, loadConfig, resolveRoot, saveConfig, type HostConfig } from './config';
+import { listDirs } from './dirs';
 import { DIFF_FLAGS, HostError, runGit } from './git';
 import {
   FOR_EACH_REF_FORMAT, gitlinkPaths, LOG_FORMAT, parseLog, parseRawNumstat, parseRawNumstatByPath, parseRefs, parseWorktreeList,
@@ -685,7 +688,14 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     async hostInfo(): Promise<HostInfo> {
       const cfg = loadConfig(ctx.configFile);
       const gv = await gitVersion(cfg.gitPath);
-      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true, supportsWorktrees: true };
+      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true, supportsWorktrees: true, supportsListDirs: true };
+    },
+
+    async listDirs(params): Promise<ListDirsResult> {
+      const prefix = asParams(params).prefix;
+      if (typeof prefix !== 'string') throw badParams('prefix must be a string');
+      if (prefix.includes('\0')) throw badParams('prefix must not contain NUL');
+      return listDirs(prefix, homedir());
     },
 
     async listWorktrees(params): Promise<Worktree[]> {

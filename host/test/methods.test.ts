@@ -143,6 +143,7 @@ describe('versions', () => {
     // The extension offers "Hide whitespace changes" only to a helper that says it honours it.
     expect(info.supportsIgnoreWhitespace).toBe(true);
     expect(info.supportsWorktrees).toBe(true);
+    expect(info.supportsListDirs).toBe(true);
   });
 });
 

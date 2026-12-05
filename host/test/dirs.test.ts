@@ -1,0 +1,109 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { listDirs } from '../src/dirs';
+import { createHandlers } from '../src/methods';
+
+let base: string;
+let home: string;
+let outside: string;
+
+beforeAll(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'bl-dirs-')));
+  home = join(base, 'home');
+  outside = join(base, 'outside');
+  mkdirSync(home);
+  mkdirSync(join(outside, 'secret'), { recursive: true });
+  for (const d of ['projects', 'prototypes', 'Photos', '.config', '.cache', 'docs']) mkdirSync(join(home, d));
+  writeFileSync(join(home, 'profile.txt'), 'x');
+  // many matching subfolders
+  for (let i = 0; i < 120; i++) mkdirSync(join(home, 'docs', `d${String(i).padStart(3, '0')}`));
+  // symlinks
+  symlinkSync(outside, join(home, 'out'));
+  symlinkSync(join(home, 'projects'), join(home, 'linkdir'));
+  symlinkSync(join(home, 'profile.txt'), join(home, 'linkfile'));
+  symlinkSync(join(home, 'nonexistent'), join(home, 'linkbroken'));
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+describe('listDirs', () => {
+  it("lists matching directories as absolute paths, not files", () => {
+    const r = listDirs('~/pro', home);
+    expect(r.dirs).toEqual([join(home, 'projects'), join(home, 'prototypes')]);
+    expect(r.home).toBe(home);
+  });
+
+  it('hides dot-folders unless the partial starts with a dot', () => {
+    expect(listDirs('~/', home).dirs).not.toContain(join(home, '.config'));
+    expect(listDirs('~/', home).dirs).toContain(join(home, 'projects'));
+    expect(listDirs('~/.c', home).dirs).toEqual([join(home, '.cache'), join(home, '.config')]);
+  });
+
+  it('matches case-insensitively', () => {
+    expect(listDirs('~/PRO', home).dirs).toEqual([join(home, 'projects'), join(home, 'prototypes')]);
+    expect(listDirs('~/pho', home).dirs).toEqual([join(home, 'Photos')]);
+  });
+
+  it('caps at 50 results, sorted', () => {
+    const r = listDirs('~/docs/', home);
+    expect(r.dirs).toHaveLength(50);
+    expect(r.dirs[0]).toBe(join(home, 'docs', 'd000'));
+    expect(r.dirs[49]).toBe(join(home, 'docs', 'd049'));
+    expect(r.dirs).toEqual([...r.dirs].sort());
+  });
+
+  it('accepts an absolute path inside home and a bare ~', () => {
+    expect(listDirs(`${home}/pro`, home).dirs).toEqual([join(home, 'projects'), join(home, 'prototypes')]);
+    expect(listDirs('~', home).dirs).toEqual([]);
+  });
+
+  it('suggests nothing outside home', () => {
+    expect(listDirs('/etc/', home).dirs).toEqual([]);
+    expect(listDirs('/', home).dirs).toEqual([]);
+    expect(listDirs(`${base}/`, home).dirs).toEqual([]);
+    expect(listDirs(`${home}/../outside/`, home).dirs).toEqual([]);
+  });
+
+  it('suggests nothing through a symlink that leaves home', () => {
+    expect(listDirs('~/out/', home).dirs).toEqual([]);
+    expect(listDirs('~/out/se', home).dirs).toEqual([]);
+  });
+
+  it('lists a symlink to a directory inside home, but not to a file, outside home, or broken', () => {
+    const dirs = listDirs('~/l', home).dirs;
+    expect(dirs).toEqual([join(home, 'linkdir')]);
+    expect(listDirs('~/o', home).dirs).toEqual([]);
+  });
+
+  it('returns nothing for missing parents, relative prefixes, or an empty prefix', () => {
+    expect(listDirs('~/nope/x', home).dirs).toEqual([]);
+    expect(listDirs('projects/', home).dirs).toEqual([]);
+    expect(listDirs('', home).dirs).toEqual([]);
+    expect(listDirs('~/pro', join(base, 'missing-home')).dirs).toEqual([]);
+    expect(listDirs('~/pro\0x', home).dirs).toEqual([]);
+  });
+
+  it('keeps the typed parent spelling', () => {
+    expect(listDirs('~/linkdir/', home).dirs).toEqual([]);
+    mkdirSync(join(home, 'projects', 'alpha'), { recursive: true });
+    expect(listDirs('~/linkdir/a', home).dirs).toEqual([join(home, 'linkdir', 'alpha')]);
+  });
+});
+
+describe('listDirs RPC', () => {
+  it('rejects a non-string prefix and a NUL byte', async () => {
+    const h = createHandlers({ configFile: join(base, 'config.json') });
+    await expect(h.listDirs({ prefix: 123 })).rejects.toMatchObject({ code: 'BAD_PARAMS' });
+    await expect(h.listDirs({})).rejects.toMatchObject({ code: 'BAD_PARAMS' });
+    await expect(h.listDirs({ prefix: 'a\0b' })).rejects.toMatchObject({ code: 'BAD_PARAMS' });
+    await expect(h.listDirs(null)).rejects.toMatchObject({ code: 'BAD_PARAMS' });
+  });
+
+  it('answers with a result shape for an empty prefix', async () => {
+    const h = createHandlers({ configFile: join(base, 'config.json') });
+    const r = (await h.listDirs({ prefix: '' })) as { dirs: string[]; home: string };
+    expect(r.dirs).toEqual([]);
+    expect(typeof r.home).toBe('string');
+  });
+});

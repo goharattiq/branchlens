@@ -6,7 +6,7 @@ export type ErrorCode = 'NOT_IN_ROOTS' | 'REPO_NOT_FOUND' | 'BAD_REF' | 'NO_MERG
   | 'GIT_FAILED' | 'TIMEOUT' | 'UNKNOWN_METHOD' | 'BAD_PARAMS';
 export type MethodName = 'getRoots' | 'addRoot' | 'removeRoot' | 'discoverRepos' | 'listBranches'
   | 'compareSummary' | 'fileDiff' | 'fileContent' | 'commitRangeSummary' | 'mergeCommitDiff'
-  | 'fetch' | 'hostInfo' | 'listWorktrees';
+  | 'fetch' | 'hostInfo' | 'listWorktrees' | 'listDirs';
 
 /** `remotes` is absent in repos cached by older versions of the extension. */
 export interface Repo {
@@ -41,7 +41,11 @@ export interface HostInfo {
   supportsIgnoreWhitespace?: boolean;
   /** `listWorktrees` and `worktreePath` are available; absent from helpers older than the feature. */
   supportsWorktrees?: true;
+  /** `listDirs` (folder-path autocomplete) is available; absent from helpers older than the feature. */
+  supportsListDirs?: true;
 }
+/** `listDirs`: absolute directory paths under `home` matching the typed prefix. */
+export interface ListDirsResult { dirs: string[]; home: string }
 export interface Worktree {
   path: string; isMain: boolean; branch: string | null; head: string | null;
   locked: boolean; lockReason: string | null; prunable: boolean; missing: boolean;
