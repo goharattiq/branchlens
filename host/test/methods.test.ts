@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -860,6 +860,18 @@ describe('worktree files', () => {
   let featureSha: string;
   const SPACE_QUOTED = '"b/dir with space/we[ird] \\303\\274.txt"'; // how git writes SPACE_FILE in a header
   const SECRET = 'TOP-SECRET-BYTES'; // content of files outside the worktree: must never be returned
+  /** Untracked files whose patch must match `git diff --no-index` byte for byte. */
+  const PARITY: Array<[string, string | Buffer]> = [
+    ['plain.txt', 'one\ntwo\n'],
+    ['one.txt', 'single\n'],
+    ['nonl.txt', 'a\nb'],
+    ['empty.txt', ''],
+    ['run.sh', '#!/bin/sh\necho hi\n'],
+    ['bin2.dat', Buffer.from([0x61, 0x00, 0x62, 0x0a])],
+    ['q"t\\b\tx.txt', 'quoted\n'],
+    ['sp ace.txt', 'space\n'],
+    [SPACE_FILE, 'spaced\n'],
+  ];
   const onDisk = (rel: string, text: string | Buffer) => {
     mkdirSync(dirname(join(wt, rel)), { recursive: true });
     writeFileSync(join(wt, rel), text);
@@ -916,6 +928,9 @@ describe('worktree files', () => {
     writeFileSync(join(wWork, 'x'), `${SECRET}\n`); // `../x` from the worktree
     mkdirSync(join(wWork, 'outside-dir'));
     writeFileSync(join(wWork, 'outside-dir', 'f.txt'), `${SECRET}\n`);
+    writeFileSync(join(wWork, 'outside-dir', 'null'), `${SECRET}\n`); // what `diff --no-index /dev/null outdir` would read
+    for (const [rel, data] of PARITY) onDisk(rel, data);
+    chmodSync(join(wt, 'run.sh'), 0o755);
     symlinkSync(join(wWork, 'secret.txt'), join(wt, 'out'));
     symlinkSync('mod.txt', join(wt, 'in-link'));
     symlinkSync('nowhere.txt', join(wt, 'dangling'));
@@ -963,6 +978,38 @@ describe('worktree files', () => {
       expect(added(tracked)).toEqual(['-mod.txt', `+${join(wWork, 'secret.txt')}`]);
       for (const t of [out, tracked]) expect(t).not.toContain(SECRET);
     });
+
+    it('matches git diff --no-index byte for byte for untracked files', async () => {
+      const ref = join(wWork, 'parity-ref'); // a separate repo outside the worktree under test
+      mkdirSync(ref);
+      rawGit(ref, ['init', '-q']);
+      for (const [rel, data] of PARITY) {
+        mkdirSync(dirname(join(ref, rel)), { recursive: true });
+        writeFileSync(join(ref, rel), data);
+      }
+      chmodSync(join(ref, 'run.sh'), 0o755);
+      for (const [rel] of PARITY) {
+        const r = spawnSync('git', ['diff', '--no-index', '--unified=3', ...DIFF_FLAGS, '--', '/dev/null', rel], { cwd: ref, env: fixtureEnv() });
+        expect(r.status).toBe(1);
+        expect(await text({ path: rel, untracked: true })).toBe(r.stdout.toString('utf8'));
+      }
+    }, 60_000); // many handler calls: slow on a loaded machine
+
+    it('diffs an untracked symlink to an outside folder as its link text, never reading through it', async () => {
+      const t = await text({ path: 'outdir', untracked: true });
+      expect(t).toContain('new file mode 120000');
+      expect(t.split('\n').filter((l) => /^[+-](?![+-])/.test(l))).toEqual([`+${join(wWork, 'outside-dir')}`]);
+      expect(t).not.toContain(SECRET);
+      expect(await content({ path: 'outdir' })).toEqual({ text: join(wWork, 'outside-dir') });
+    });
+
+    it('rejects empty and . segments and a trailing slash', async () => {
+      for (const path of ['.', 'adir/', 'outdir/', 'adir//inner.txt', './mod.txt', 'adir/./inner.txt']) {
+        expect(await code(diff({ path }))).toBe('BAD_PARAMS');
+        expect(await code(diff({ path, untracked: true }))).toBe('BAD_PARAMS');
+        expect(await code(content({ path }))).toBe('BAD_PARAMS');
+      }
+    }, 60_000); // many handler calls: slow on a loaded machine
 
     it('shows a tracked file deleted on disk as deleted', async () => {
       const t = await text({ from: featureSha, path: 'gone.txt' });

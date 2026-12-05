@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
   statSync, type Stats,
@@ -20,7 +21,7 @@ import {
   type WorkingTreeChange, type WorktreeEntry,
 } from './parse';
 import { discoverRepos, resolveRepo } from './repos';
-import { countChanges, hashOnDiskIfPresent, pathInWorktree, resolveWorktree, workingTreeArgs } from './worktree';
+import { countChanges, hashOnDiskIfPresent, objectFormat, pathInWorktree, resolveWorktree, workingTreeArgs } from './worktree';
 
 /** The empty tree: used as `from` when the first selected commit is a root commit. */
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -32,6 +33,7 @@ const MIN_CHUNK_BYTES = 4;
 const MAX_FRAMED_BYTES = 1_000_000; // headroom under Chrome's 1 MB native messaging limit
 const LARGE_DIFF_CACHE_SIZE = 5;
 const BINARY_SNIFF_BYTES = 8000;
+const UNTRACKED_DIFF_MAX_BYTES = 64 * 1024 * 1024; // largest untracked file turned into a patch (runGit's maxBuffer)
 const FETCH_TIMEOUT_MS = 60_000;
 const HEX_SHA = /^[0-9a-fA-F]{4,40}$/;
 const WORKTREE_CONCURRENCY = 4;
@@ -265,19 +267,19 @@ function readUntrackedAdditions(full: string, st: Stats): number | null | undefi
  * 'tooLarge' over TOO_LARGE_BYTES (never read whole); `undefined` when it is no longer a file or symlink.
  * fs errors propagate.
  */
-function readOnDisk(full: string, st: Stats): Buffer | 'tooLarge' | undefined {
+function readOnDisk(full: string, st: Stats, cap = TOO_LARGE_BYTES): Buffer | 'tooLarge' | undefined {
   if (st.isSymbolicLink()) return readlinkSync(full, { encoding: 'buffer' });
   if (!st.isFile()) return undefined;
-  if (st.size > TOO_LARGE_BYTES) return lstatSync(full).isFile() ? 'tooLarge' : undefined;
+  if (st.size > cap) return lstatSync(full).isFile() ? 'tooLarge' : undefined;
   // O_NOFOLLOW: a file swapped for a symlink since lstat is refused (ELOOP) rather than followed.
   const fd = openSync(full, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   try {
     const fst = fstatSync(fd);
     if (!fst.isFile()) return undefined;
-    const buf = Buffer.alloc(Math.min(fst.size, TOO_LARGE_BYTES) + 1);
+    const buf = Buffer.alloc(Math.min(fst.size, cap) + 1);
     let total = 0;
     for (let n; total < buf.length && (n = readSync(fd, buf, total, buf.length - total, null)) > 0; ) total += n;
-    if (total > TOO_LARGE_BYTES) return 'tooLarge'; // grew since stat
+    if (total > cap) return 'tooLarge'; // grew since stat
     return buf.subarray(0, total);
   } finally {
     closeSync(fd);
@@ -290,6 +292,48 @@ function tryLstat(p: string): Stats | null {
   } catch {
     return null;
   }
+}
+
+const C_ESCAPES: Record<number, string> = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 0x22: '"', 0x5c: '\\' };
+
+/** A path as git writes it in a diff header (core.quotePath on): C-quoted when it has `"`, `\`, control or non-ASCII bytes. */
+function quoteGitPath(name: string): string {
+  let out = '';
+  let quoted = false;
+  for (const b of Buffer.from(name, 'utf8')) {
+    if (b in C_ESCAPES) out += `\\${C_ESCAPES[b]}`;
+    else if (b < 0x20 || b >= 0x7f) out += `\\${b.toString(8).padStart(3, '0')}`;
+    else {
+      out += String.fromCharCode(b);
+      continue;
+    }
+    quoted = true;
+  }
+  return quoted ? `"${out}"` : name;
+}
+
+/**
+ * The patch `git diff --no-index -- /dev/null <path>` prints for a new file with content `data` (DIFF_FLAGS
+ * prefixes, 7-digit abbreviated index), built in-process so git never opens the path (it would follow a symlink to
+ * a folder). `mode` is 120000 for a symlink (data = link text), else 100644 / 100755.
+ */
+function newFilePatch(path: string, mode: string, data: Buffer, algo: 'sha1' | 'sha256'): Buffer {
+  const blob = createHash(algo).update(`blob ${data.length}\0`).update(data).digest('hex');
+  const b = quoteGitPath(`b/${path}`);
+  const head = `diff --git ${quoteGitPath(`a/${path}`)} ${b}\nnew file mode ${mode}\nindex 0000000..${blob.slice(0, 7)}\n`;
+  if (data.length === 0) return Buffer.from(head);
+  if (data.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return Buffer.from(`${head}Binary files /dev/null and ${b} differ\n`);
+  const n = countLines(data);
+  const tab = path.includes(' ') ? '\t' : ''; // git marks the end of a name containing a space
+  const parts: Buffer[] = [Buffer.from(`${head}--- /dev/null\n+++ ${b}${tab}\n@@ -0,0 +1${n === 1 ? '' : `,${n}`} @@\n`)];
+  for (let start = 0; start < data.length; ) {
+    const nl = data.indexOf(0x0a, start);
+    const end = nl === -1 ? data.length : nl + 1;
+    parts.push(Buffer.from('+'), data.subarray(start, end));
+    start = end;
+  }
+  if (data[data.length - 1] !== 0x0a) parts.push(Buffer.from('\n\\ No newline at end of file\n'));
+  return Buffer.concat(parts);
 }
 
 /** `[size, mtimeMs]` per path by lstat (null when missing): part of a working-tree diff's cache key. */
@@ -428,7 +472,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
 
   /**
    * `fromSha` → on-disk diff of `paths` in the worktree (each checked by pathInWorktree). An untracked file (one
-   * path, listed by `git ls-files --others --exclude-standard`) is diffed with `--no-index` against /dev/null.
+   * path, listed by `git ls-files --others --exclude-standard`) gets a new-file patch built in-process.
    * The large-diff cache key includes each path's on-disk [size, mtimeMs], so an edit is never served from cache.
    */
   async function worktreeDiffText(
@@ -438,8 +482,8 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     const stats = paths.map((p) => pathInWorktree(worktree, p));
     const gitPath = r.cfg.gitPath;
     const tools = await workingTreeArgs(gitPath, worktree);
-    const run = (args: string[], okExitCodes: number[] = []) =>
-      runGit({ gitPath, cwd: worktree, args: [...tools, ...args], okExitCodes });
+    const run = (args: string[]) => runGit({ gitPath, cwd: worktree, args: [...tools, ...args] });
+    let untrackedSt: Stats | undefined;
     if (untracked) {
       const [path] = paths;
       if (paths.length !== 1) throw badParams('an untracked file has no oldPath');
@@ -449,15 +493,33 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const listed = others.stdout.toString('utf8').split('\0').includes(path);
       // A nested repo is listed as `dir/`: only files and symlinks are diffed.
       if (!listed || !(st.isFile() || st.isSymbolicLink())) throw badParams(`not an untracked file: ${path}`);
+      untrackedSt = st;
     }
     const key = JSON.stringify(['worktree', gitPath, repoId, worktree, fromSha, untracked, paths, ws, diskStamp(worktree, paths)]);
     return diffText(key, async () => {
-      const common = ['--unified=3', ...ws, ...DIFF_FLAGS, '--ignore-submodules=all'];
-      const out = untracked
-        ? await run(['diff', '--no-index', ...common, '--', '/dev/null', paths[0]], [1]) // exit 1: they differ
-        : await run(['--literal-pathspecs', 'diff', '-M', ...common, fromSha, '--', ...paths]);
+      if (untrackedSt !== undefined) return untrackedPatch(gitPath, worktree, paths[0], untrackedSt);
+      const out = await run([
+        '--literal-pathspecs', 'diff', '-M', '--unified=3', ...ws, ...DIFF_FLAGS, '--ignore-submodules=all', fromSha, '--', ...paths,
+      ]);
       return out.stdout;
     });
+  }
+
+  /** New-file patch of an untracked file or symlink (`st` = its lstat), read without following it. */
+  async function untrackedPatch(gitPath: string, worktree: string, path: string, st: Stats): Promise<Buffer> {
+    const gone = () => new HostError('GIT_FAILED', `${path} is no longer a file on disk`);
+    let data: Buffer | 'tooLarge' | undefined;
+    try {
+      data = readOnDisk(join(worktree, path), st, UNTRACKED_DIFF_MAX_BYTES);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== undefined && GONE_CODES.has(code)) throw gone();
+      throw new HostError('GIT_FAILED', `cannot read ${path}: ${(e as Error).message}`);
+    }
+    if (data === undefined) throw gone();
+    if (data === 'tooLarge') throw new HostError('GIT_FAILED', `${path} is too large to diff`);
+    const mode = st.isSymbolicLink() ? '120000' : (st.mode & 0o100) !== 0 ? '100755' : '100644';
+    return newFilePatch(path, mode, data, await objectFormat(gitPath, worktree));
   }
 
   /** On-disk content of `path` in the worktree: a symlink is its link text; missing or not a file is GIT_FAILED. */

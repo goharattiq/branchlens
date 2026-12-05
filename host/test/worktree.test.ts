@@ -340,6 +340,12 @@ describe('pathInWorktree', () => {
       expect(code(rel)).toBe('BAD_PARAMS');
     }
   });
+
+  it('refuses empty and . segments and a trailing slash (which would make lstat follow a folder link)', () => {
+    for (const rel of ['', '.', 'a/', 'etc-dir/', 'a//b.txt', './a/b.txt', 'a/./b.txt']) {
+      expect(code(rel)).toBe('BAD_PARAMS');
+    }
+  });
 });
 
 describe('workingTreeArgs', () => {

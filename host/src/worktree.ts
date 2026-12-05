@@ -158,15 +158,16 @@ export async function hashOnDisk(gitPath: string, worktree: string, paths: strin
 
 /**
  * Containment for a worktree-relative path as git sees it, where a symlink is a file (its link text) and is never
- * followed: throws HostError('BAD_PARAMS') unless `rel` is relative, has no `..` segment, and its parent folder
+ * followed: throws HostError('BAD_PARAMS') unless `rel` is relative, has no empty, `.` or `..` segment, and its parent folder
  * resolves (realpath) inside the worktree. The leaf itself is only lstat'ed, so a symlink pointing outside or
  * nowhere passes. A missing path (a deleted file, a rename's old side) passes when its nearest existing ancestor is
  * inside. Returns the leaf's lstat, or null when it is missing.
  */
 export function pathInWorktree(worktree: string, rel: string): Stats | null {
   const bad = () => new HostError('BAD_PARAMS', `path is not inside the worktree: ${rel}`);
-  // git resolves an absolute path itself, not under the worktree.
-  if (isAbsolute(rel) || rel.split('/').includes('..')) throw bad();
+  // git resolves an absolute path itself, not under the worktree. Empty and `.` segments (`a//b`, `./a`, a trailing
+  // `/`, `.` alone) are refused too: git never lists them, and `dir/` would make lstat follow a link to a folder.
+  if (isAbsolute(rel) || rel.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw bad();
   let st: Stats | null = null;
   try {
     st = lstatSync(join(worktree, rel));
@@ -221,7 +222,7 @@ export async function hashOnDiskIfPresent(gitPath: string, worktree: string, pat
 }
 
 /** The repo's object hash (`sha1` or `sha256`), as a node:crypto algorithm name. */
-async function objectFormat(gitPath: string, cwd: string): Promise<'sha1' | 'sha256'> {
+export async function objectFormat(gitPath: string, cwd: string): Promise<'sha1' | 'sha256'> {
   const { stdout } = await runGit({ gitPath, cwd, args: ['rev-parse', '--show-object-format'] });
   const format = stdout.toString('utf8').trim();
   if (format !== 'sha1' && format !== 'sha256') throw new HostError('GIT_FAILED', `unknown object format: ${format}`);
