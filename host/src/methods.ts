@@ -2,7 +2,7 @@ import {
   closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
   statSync, type Stats,
 } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import type {
   BranchList,
   CompareSummary,
@@ -20,7 +20,7 @@ import {
   type WorkingTreeChange, type WorktreeEntry,
 } from './parse';
 import { discoverRepos, resolveRepo } from './repos';
-import { countChanges, hashOnDiskIfPresent, resolveWorktree, workingTreeArgs } from './worktree';
+import { countChanges, hashOnDiskIfPresent, insideWorktree, resolveWorktree, workingTreeArgs } from './worktree';
 
 /** The empty tree: used as `from` when the first selected commit is a root commit. */
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -36,6 +36,8 @@ const FETCH_TIMEOUT_MS = 60_000;
 const HEX_SHA = /^[0-9a-fA-F]{4,40}$/;
 const WORKTREE_CONCURRENCY = 4;
 const UNBORN_HEAD = /^0+$/; // `HEAD 000…` in worktree list: a branch with no commits yet
+/** `to`/`rev` value meaning the files on disk in `worktreePath` (which must have `compare` checked out). */
+const WORKTREE = 'WORKTREE';
 
 // ---------------------------------------------------------------------------------------------
 // Param validation
@@ -86,6 +88,19 @@ function optIndex(p: Params, key: string): number {
 /** `ignoreWhitespace: true` -> `git diff -w`, so changes that only touch whitespace drop out of the diff. */
 function whitespaceArgs(p: Params): string[] {
   return optBool(p, 'ignoreWhitespace') ? ['--ignore-all-space'] : [];
+}
+
+/** The worktree a `WORKTREE` request reads, unvalidated: both fields are required. */
+interface WorktreeParams {
+  worktreePath: string;
+  compare: string;
+}
+
+function worktreeParams(p: Params, key: string): WorktreeParams {
+  if (p.worktreePath === undefined || p.worktreePath === null || p.compare === undefined || p.compare === null) {
+    throw badParams(`${key}: '${WORKTREE}' needs worktreePath and compare`);
+  }
+  return { worktreePath: reqString(p, 'worktreePath'), compare: reqString(p, 'compare') };
 }
 
 const isGitFailed = (e: unknown): boolean => e instanceof HostError && e.code === 'GIT_FAILED';
@@ -239,8 +254,21 @@ export function untrackedAdditions(full: string, st: Stats): number | null | und
 }
 
 function readUntrackedAdditions(full: string, st: Stats): number | null | undefined {
-  if (st.isSymbolicLink()) return countLines(readlinkSync(full, { encoding: 'buffer' }));
-  if (st.size > TOO_LARGE_BYTES) return lstatSync(full).isFile() ? null : undefined;
+  const data = readOnDisk(full, st);
+  if (data === undefined) return undefined;
+  if (data === 'tooLarge') return null;
+  return data.subarray(0, BINARY_SNIFF_BYTES).includes(0) ? null : countLines(data);
+}
+
+/**
+ * Bytes of the file at `full` (`st` = its lstat), without following a symlink: a symlink gives its link text.
+ * 'tooLarge' over TOO_LARGE_BYTES (never read whole); `undefined` when it is no longer a file or symlink.
+ * fs errors propagate.
+ */
+function readOnDisk(full: string, st: Stats): Buffer | 'tooLarge' | undefined {
+  if (st.isSymbolicLink()) return readlinkSync(full, { encoding: 'buffer' });
+  if (!st.isFile()) return undefined;
+  if (st.size > TOO_LARGE_BYTES) return lstatSync(full).isFile() ? 'tooLarge' : undefined;
   // O_NOFOLLOW: a file swapped for a symlink since lstat is refused (ELOOP) rather than followed.
   const fd = openSync(full, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   try {
@@ -249,12 +277,53 @@ function readUntrackedAdditions(full: string, st: Stats): number | null | undefi
     const buf = Buffer.alloc(Math.min(fst.size, TOO_LARGE_BYTES) + 1);
     let total = 0;
     for (let n; total < buf.length && (n = readSync(fd, buf, total, buf.length - total, null)) > 0; ) total += n;
-    if (total > TOO_LARGE_BYTES) return null; // grew since stat
-    const data = buf.subarray(0, total);
-    return data.subarray(0, BINARY_SNIFF_BYTES).includes(0) ? null : countLines(data);
+    if (total > TOO_LARGE_BYTES) return 'tooLarge'; // grew since stat
+    return buf.subarray(0, total);
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * Checks a worktree-relative path from the extension before git or fs touches it (BAD_PARAMS otherwise):
+ * relative, no `..` segment, and inside the worktree by realpath. A path missing on disk (a deleted file, a rename's
+ * old side) passes when its nearest existing ancestor is inside. Returns its lstat, or null when missing.
+ */
+function checkWorktreePath(worktree: string, rel: string): Stats | null {
+  const bad = () => badParams(`path is not inside the worktree: ${rel}`);
+  if (isAbsolute(rel) || rel.split('/').includes('..')) throw bad();
+  let st: Stats | null = null;
+  try {
+    st = lstatSync(join(worktree, rel));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw new HostError('GIT_FAILED', `cannot stat ${rel}: ${(e as Error).message}`);
+  }
+  if (st !== null) {
+    // A symlink is followed here, so one pointing outside (or nowhere) is refused.
+    if (!insideWorktree(worktree, rel)) throw bad();
+    return st;
+  }
+  let ancestor = dirname(rel);
+  while (ancestor !== '.' && tryLstat(join(worktree, ancestor)) === null) ancestor = dirname(ancestor);
+  if (!insideWorktree(worktree, ancestor)) throw bad();
+  return null;
+}
+
+function tryLstat(p: string): Stats | null {
+  try {
+    return lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/** `[size, mtimeMs]` per path by lstat (null when missing): part of a working-tree diff's cache key. */
+function diskStamp(worktree: string, paths: string[]): Array<[number, number] | null> {
+  return paths.map((p) => {
+    const st = tryLstat(join(worktree, p));
+    return st === null ? null : [st.size, st.mtimeMs];
+  });
 }
 
 /**
@@ -376,6 +445,65 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       while (largeDiffs.size > LARGE_DIFF_CACHE_SIZE) largeDiffs.delete(largeDiffs.keys().next().value as string);
     }
     return d;
+  }
+
+  /** Real path of the worktree in `w`, after resolveWorktree has matched it to the repo and the compare ref. */
+  async function openWorktree(r: Repo, w: WorktreeParams): Promise<string> {
+    return resolveWorktree(r.cfg.gitPath, r.path, w.worktreePath, await r.ref(w.compare));
+  }
+
+  /**
+   * `fromSha` → on-disk diff of `paths` in the worktree (each checked by checkWorktreePath). An untracked file (one
+   * path, listed by `git ls-files --others --exclude-standard`) is diffed with `--no-index` against /dev/null.
+   * The large-diff cache key includes each path's on-disk [size, mtimeMs], so an edit is never served from cache.
+   */
+  async function worktreeDiffText(
+    r: Repo, repoId: string, w: WorktreeParams, fromSha: string, paths: string[], untracked: boolean, ws: string[],
+  ): Promise<DiffText> {
+    const worktree = await openWorktree(r, w);
+    const stats = paths.map((p) => checkWorktreePath(worktree, p));
+    const gitPath = r.cfg.gitPath;
+    const tools = await workingTreeArgs(gitPath, worktree);
+    const run = (args: string[], okExitCodes: number[] = []) =>
+      runGit({ gitPath, cwd: worktree, args: [...tools, ...args], okExitCodes });
+    if (untracked) {
+      const [path] = paths;
+      if (paths.length !== 1) throw badParams('an untracked file has no oldPath');
+      const st = stats[0];
+      if (st === null) throw new HostError('GIT_FAILED', `${path} is no longer on disk`);
+      const others = await run(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', path]);
+      const listed = others.stdout.toString('utf8').split('\0').includes(path);
+      // A nested repo is listed as `dir/`: only files and symlinks are diffed.
+      if (!listed || !(st.isFile() || st.isSymbolicLink())) throw badParams(`not an untracked file: ${path}`);
+    }
+    const key = JSON.stringify(['worktree', gitPath, repoId, worktree, fromSha, untracked, paths, ws, diskStamp(worktree, paths)]);
+    return diffText(key, async () => {
+      const common = ['--unified=3', ...ws, ...DIFF_FLAGS, '--ignore-submodules=all'];
+      const out = untracked
+        ? await run(['diff', '--no-index', ...common, '--', '/dev/null', paths[0]], [1]) // exit 1: they differ
+        : await run(['--literal-pathspecs', 'diff', '-M', ...common, fromSha, '--', ...paths]);
+      return out.stdout;
+    });
+  }
+
+  /** On-disk content of `path` in the worktree: a symlink is its link text; missing or not a file is GIT_FAILED. */
+  async function worktreeContent(r: Repo, w: WorktreeParams, path: string): Promise<FileContentResult> {
+    const worktree = await openWorktree(r, w);
+    const st = checkWorktreePath(worktree, path);
+    const gone = () => new HostError('GIT_FAILED', `${path} is no longer a file on disk`);
+    if (st === null) throw gone();
+    let data: Buffer | 'tooLarge' | undefined;
+    try {
+      data = readOnDisk(join(worktree, path), st);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== undefined && GONE_CODES.has(code)) throw gone();
+      throw new HostError('GIT_FAILED', `cannot read ${path}: ${(e as Error).message}`);
+    }
+    if (data === undefined) throw gone();
+    if (data === 'tooLarge') return { tooLarge: true };
+    if (data.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { binary: true };
+    return { text: data.toString('utf8') };
   }
 
   /**
@@ -562,9 +690,16 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const allowLarge = optBool(p, 'allowLarge');
       const chunk = optIndex(p, 'chunk');
       const ws = whitespaceArgs(p);
-      const r = await openRepo(repoId);
-      const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
+      const untracked = optBool(p, 'untracked');
+      const w = to === WORKTREE ? worktreeParams(p, 'to') : undefined;
+      if (untracked && w === undefined) throw badParams(`untracked needs to: '${WORKTREE}'`);
       const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
+      const r = await openRepo(repoId);
+      if (w !== undefined) {
+        const d = await worktreeDiffText(r, repoId, w, await r.ref(from), paths, untracked, ws);
+        return diffResult(d, allowLarge, chunk);
+      }
+      const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
       const key = JSON.stringify(['diff', r.cfg.gitPath, repoId, fromSha, toSha, paths, ws]);
       const d = await diffText(key, async () => {
         const out = await r.git(['--literal-pathspecs', 'diff', '-M', '--unified=3', ...ws, ...DIFF_FLAGS, fromSha, toSha, '--', ...paths]);
@@ -578,7 +713,9 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const repoId = reqString(p, 'repo');
       const rev = reqString(p, 'rev');
       const path = relPath(p.path, 'path');
+      const w = rev === WORKTREE ? worktreeParams(p, 'rev') : undefined;
       const r = await openRepo(repoId);
+      if (w !== undefined) return worktreeContent(r, w, path);
       const sha = await r.ref(rev);
       const size = Number((await r.git(['cat-file', '-s', `${sha}:${path}`])).stdout.toString('utf8').trim());
       if (size > TOO_LARGE_BYTES) return { tooLarge: true };

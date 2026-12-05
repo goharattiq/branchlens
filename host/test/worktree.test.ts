@@ -363,7 +363,6 @@ describe('read-only guarantees', () => {
     expect(new Set(indexPaths).size).toBe(2);
     const before = indexPaths.map((p) => readFileSync(p));
 
-    // Later tasks add their calls here (listWorktrees, compareSummary/fileDiff/fileContent with worktreePath).
     const configFile = join(tempDir(), 'config.json');
     saveConfig(configFile, { roots: [realpathSync(repo.dir)], gitPath: 'git' });
     const handlers = createHandlers({ configFile });
@@ -378,13 +377,20 @@ describe('read-only guarantees', () => {
         const sum = await handlers.compareSummary({ repo: repoId, base: 'develop', compare, worktreePath: cwd });
         expect((sum as CompareSummary).files.map((f) => f.path)).toEqual(['untracked.txt']); // a.txt is stat-only
       },
+      async (cwd) => {
+        const compare = cwd === repo.dir ? 'develop' : 'feature';
+        const wtParams = { repo: repoId, worktreePath: cwd, compare };
+        await handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'a.txt' });
+        await handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'untracked.txt', untracked: true });
+        expect(await handlers.fileContent({ ...wtParams, rev: 'WORKTREE', path: 'a.txt' })).toEqual({ text: 'a\n' });
+      },
     ];
     for (const cwd of copies) {
       for (const action of actions) await action(cwd);
     }
 
     indexPaths.forEach((p, i) => expect(readFileSync(p).equals(before[i])).toBe(true));
-  });
+  }, 60_000); // many sequential git runs: slow on a loaded machine
 
   it('never runs repo-configured filters, fsmonitor hooks, or submodule filters', async () => {
     const markerDir = tempDir();
@@ -431,6 +437,7 @@ describe('read-only guarantees', () => {
     const armSub = (n: number) => utimesSync(join(subDir, 's.txt'), future(n), future(n));
     repo.write('a.txt', 'b\n');
     repo.write('b.txt', 'b\n');
+    repo.write('u.txt', 'u\n'); // untracked, matched by `* filter=mark`
     armSub(1);
     rmSync(marker, { force: true });
 
@@ -449,23 +456,29 @@ describe('read-only guarantees', () => {
     await status(tools);
     expect(fired()).toBe(true); // recursing into the submodule runs its own filter
     armSub(3);
+    const noIndex = ['diff', '--no-index', ...DIFF_FLAGS, '--', '/dev/null', 'u.txt'];
+    await runGit({ gitPath: 'git', cwd: repo.dir, args: ['-c', 'core.fsmonitor=false', ...noIndex], okExitCodes: [1] });
+    expect(fired()).toBe(true); // `diff --no-index` clean-filters the on-disk file too
 
-    // Later tasks add compareSummary/fileDiff with worktreePath here.
     const configFile = join(markerDir, 'config.json');
     saveConfig(configFile, { roots: [realpathSync(repo.dir)], gitPath: 'git' });
     const handlers = createHandlers({ configFile });
     const repoId = join(realpathSync(repo.dir), '.git');
+    const wtParams = { repo: repoId, worktreePath: repo.dir, compare: 'develop' };
     const actions: Array<() => Promise<unknown>> = [
       () => handlers.listWorktrees({ repo: repoId, base: 'develop' }),
       () => countChanges('git', repo.dir),
       () => hashOnDisk('git', repo.dir, ['a.txt', 'b.txt', '.gitattributes']),
       () => workingTreeDiff(repo.dir, sha),
       () => handlers.compareSummary({ repo: repoId, base: 'develop', compare: 'develop', worktreePath: repo.dir }),
+      () => handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'a.txt' }),
+      () => handlers.fileDiff({ ...wtParams, from: sha, to: 'WORKTREE', path: 'u.txt', untracked: true }),
+      () => handlers.fileContent({ ...wtParams, rev: 'WORKTREE', path: 'a.txt' }),
     ];
     for (const action of actions) {
       await action();
       expect(fired()).toBe(false);
     }
-    expect(await countChanges('git', repo.dir)).toBe(2);
-  });
+    expect(await countChanges('git', repo.dir)).toBe(3);
+  }, 60_000); // many sequential git runs: slow on a loaded machine
 });

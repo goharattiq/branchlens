@@ -841,6 +841,180 @@ describe('compareSummary: worktree', () => {
   });
 });
 
+describe('worktree files', () => {
+  let wRepo: TestRepo;
+  let wWork: string;
+  let wRepoId: string;
+  let wh: Handlers;
+  let wt: string; // linked worktree on `feature`
+  let baseSha: string; // the merge base with develop
+  let featureSha: string;
+  const SPACE_QUOTED = '"b/dir with space/we[ird] \\303\\274.txt"'; // how git writes SPACE_FILE in a header
+  const onDisk = (rel: string, text: string | Buffer) => {
+    mkdirSync(dirname(join(wt, rel)), { recursive: true });
+    writeFileSync(join(wt, rel), text);
+  };
+  const inWt = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: wt, encoding: 'utf8', env: fixtureEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+  const diff = (params: object) => wh.fileDiff({ repo: wRepoId, from: baseSha, to: 'WORKTREE', worktreePath: wt, compare: 'feature', ...params });
+  const content = (params: object) => wh.fileContent({ repo: wRepoId, rev: 'WORKTREE', worktreePath: wt, compare: 'feature', ...params });
+  const text = async (params: object): Promise<string> => {
+    const r = (await diff(params)) as FileDiffResult;
+    if (r.kind !== 'diff') throw new Error(`expected a diff, got ${JSON.stringify(r)}`);
+    return r.text;
+  };
+  /** Every chunk of an allowLarge diff, joined. */
+  const wholeDiff = async (params: object): Promise<string> => {
+    const pieces: string[] = [];
+    for (let chunk: number | null = 0; chunk !== null; ) {
+      const r = (await diff({ ...params, allowLarge: true, chunk })) as FileDiffResult;
+      if (r.kind !== 'diff') throw new Error('expected diff');
+      pieces.push(r.text);
+      chunk = r.nextChunk;
+    }
+    return pieces.join('');
+  };
+
+  beforeAll(async () => {
+    wRepo = await makeRepo();
+    wWork = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-wtfiles-')));
+    const realDir = realpathSync(wRepo.dir);
+    wRepoId = join(realDir, '.git');
+    const cfg = join(wWork, 'config.json');
+    saveConfig(cfg, { roots: [realDir], gitPath: 'git' });
+    wh = createHandlers({ configFile: cfg });
+
+    for (const f of ['mod.txt', 'gone.txt', 'old.txt', 'big.txt']) wRepo.write(f, `${f}\n`);
+    baseSha = wRepo.commit('base');
+    wt = join(wWork, 'feature-wt');
+    wRepo.git('worktree', 'add', '-q', '-b', 'feature', wt, baseSha);
+    onDisk('mod.txt', 'mod.txt\ncommitted\n');
+    onDisk('gone.txt', 'gone.txt\ncommitted\n');
+    inWt('mv', 'old.txt', 'renamed.txt');
+    inWt('add', '-A');
+    inWt('commit', '-q', '-m', 'feature work');
+    featureSha = inWt('rev-parse', 'HEAD').trim();
+
+    onDisk('mod.txt', 'mod.txt\ncommitted\nuncommitted\n');
+    rmSync(join(wt, 'gone.txt'));
+    onDisk(SPACE_FILE, 'spaced\n');
+    onDisk('bin.dat', Buffer.from([0x61, 0x00, 0x62]));
+    onDisk('huge.txt', 'h'.repeat(950_000) + '\n');
+    onDisk('adir/inner.txt', 'inner\n');
+    writeFileSync(join(wWork, 'secret.txt'), 'secret\n'); // outside the worktree
+    writeFileSync(join(wWork, 'x'), 'outside\n'); // `../x` from the worktree
+    symlinkSync(join(wWork, 'secret.txt'), join(wt, 'out'));
+    symlinkSync('mod.txt', join(wt, 'in-link'));
+  });
+  afterAll(() => {
+    rmSync(wRepo.dir, { recursive: true, force: true });
+    rmSync(wWork, { recursive: true, force: true });
+  });
+
+  describe('fileDiff: worktree', () => {
+    it('diffs a tracked file from the merge base (committed + uncommitted) or from compareSha (uncommitted only)', async () => {
+      const all = await text({ path: 'mod.txt' });
+      expect(all.startsWith('diff --git a/mod.txt b/mod.txt')).toBe(true);
+      expect(all).toContain('+committed\n');
+      expect(all).toContain('+uncommitted\n');
+      const mine = await text({ from: featureSha, path: 'mod.txt' });
+      expect(mine).toContain('+uncommitted\n');
+      expect(mine).not.toContain('+committed\n');
+    });
+
+    it('diffs an untracked file as a whole-file add, with the same header a tracked add would have', async () => {
+      const t = await text({ path: SPACE_FILE, untracked: true });
+      const a = SPACE_QUOTED.replace('"b/', '"a/');
+      expect(t.startsWith(`diff --git ${a} ${SPACE_QUOTED}\nnew file mode 100644\n`)).toBe(true);
+      expect(t).toContain(`--- /dev/null\n+++ ${SPACE_QUOTED}`);
+      expect(t).toContain('@@ -0,0 +1 @@\n+spaced\n');
+    });
+
+    it('diffs an untracked symlink as its link text', async () => {
+      const t = await text({ path: 'in-link', untracked: true });
+      expect(t).toContain('new file mode 120000');
+      expect(t).toContain('+++ b/in-link\n@@ -0,0 +1 @@\n+mod.txt\n');
+    });
+
+    it('shows a tracked file deleted on disk as deleted', async () => {
+      const t = await text({ from: featureSha, path: 'gone.txt' });
+      expect(t).toContain('deleted file mode 100644');
+      expect(t).toContain('-gone.txt\n-committed\n');
+    });
+
+    it('pairs a committed rename through oldPath, which is not on disk', async () => {
+      const t = await text({ path: 'renamed.txt', oldPath: 'old.txt' });
+      expect(t).toContain('rename from old.txt\nrename to renamed.txt');
+    });
+
+    // Each runs ~1 MB diffs: slow on a loaded machine.
+    it.each([
+      ['tracked', { path: 'big.txt' }],
+      ['untracked', { path: 'huge.txt', untracked: true }],
+    ])('re-reads a large %s diff after the file is edited on disk', async (_kind, params) => {
+      if (params.path === 'big.txt') onDisk('big.txt', 'b'.repeat(950_000) + '\n');
+      const first = (await diff(params)) as FileDiffResult;
+      expect(first.kind).toBe('tooLarge'); // so the diff is held in the large-diff cache
+      expect(await wholeDiff(params)).not.toContain('+edited again');
+      writeFileSync(join(wt, params.path), `${'z'.repeat(950_000)}\nedited again\n`);
+      expect(await wholeDiff(params)).toContain('+edited again');
+    }, 60_000);
+
+    it('requires worktreePath and compare with WORKTREE, and a worktree that has compare checked out', async () => {
+      const base = { repo: wRepoId, from: baseSha, to: 'WORKTREE', path: 'mod.txt' };
+      expect(await code(wh.fileDiff({ ...base, compare: 'feature' }))).toBe('BAD_PARAMS');
+      expect(await code(wh.fileDiff({ ...base, worktreePath: wt }))).toBe('BAD_PARAMS');
+      expect(await code(wh.fileDiff({ ...base, worktreePath: wt, compare: 'develop' }))).toBe('BAD_PARAMS');
+      expect(await code(wh.fileDiff({ ...base, worktreePath: wt, compare: 'feature', from: '--foo' }))).toBe('BAD_REF');
+    });
+
+    it('rejects paths outside the worktree, and untracked: true for paths git does not list as untracked', async () => {
+      for (const untracked of [false, true]) {
+        for (const path of ['../x', 'out', 'adir/../../x']) {
+          expect(await code(diff({ path, untracked }))).toBe('BAD_PARAMS');
+        }
+      }
+      expect(await code(diff({ path: 'mod.txt', oldPath: '../x' }))).toBe('BAD_PARAMS');
+      expect(await code(diff({ path: 'mod.txt', untracked: true }))).toBe('BAD_PARAMS'); // tracked
+      expect(await code(diff({ path: 'adir', untracked: true }))).toBe('BAD_PARAMS'); // a directory, not a listed file
+    });
+  });
+
+  describe('fileContent: worktree', () => {
+    it('returns the on-disk text, read literally', async () => {
+      expect(await content({ path: 'mod.txt' })).toEqual({ text: 'mod.txt\ncommitted\nuncommitted\n' });
+      expect(await content({ path: SPACE_FILE })).toEqual({ text: 'spaced\n' });
+    });
+
+    it('applies the binary and size rules', async () => {
+      expect(await content({ path: 'bin.dat' })).toEqual({ binary: true });
+      expect(await content({ path: 'huge.txt' })).toEqual({ tooLarge: true });
+    });
+
+    it('returns a symlink inside the worktree as its link text, never reading through it', async () => {
+      expect(await content({ path: 'in-link' })).toEqual({ text: 'mod.txt' });
+    });
+
+    it('rejects a symlink pointing outside, .. escapes and absolute paths', async () => {
+      for (const path of ['out', '../x', 'adir/../../x', join(wWork, 'secret.txt')]) {
+        expect(await code(content({ path }))).toBe('BAD_PARAMS');
+      }
+    });
+
+    it('fails (not BAD_PARAMS) for a file missing on disk or a directory', async () => {
+      expect(await code(content({ path: 'gone.txt' }))).toBe('GIT_FAILED');
+      expect(await code(content({ path: 'adir' }))).toBe('GIT_FAILED');
+    });
+
+    it('requires worktreePath and compare with WORKTREE', async () => {
+      const base = { repo: wRepoId, rev: 'WORKTREE', path: 'mod.txt' };
+      expect(await code(wh.fileContent({ ...base, compare: 'feature' }))).toBe('BAD_PARAMS');
+      expect(await code(wh.fileContent({ ...base, worktreePath: wt }))).toBe('BAD_PARAMS');
+      expect(await code(wh.fileContent({ ...base, worktreePath: wt, compare: 'develop' }))).toBe('BAD_PARAMS');
+    });
+  });
+});
+
 describe('fetch', () => {
   it('fetches from the remote', async () => {
     expect(await h.fetch({ repo: repoId })).toEqual({ ok: true });
