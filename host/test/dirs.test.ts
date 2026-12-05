@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,6 +118,39 @@ describe('listDirs dot segments and symlink + ..', () => {
     const dirs = listDirs(`${variant}pro`, home).dirs;
     for (const d of dirs) expect(d.toLowerCase().startsWith(home.toLowerCase() + '/')).toBe(true);
     expect(listDirs(`${base.toUpperCase()}/outside/`, home).dirs).toEqual([]);
+  });
+});
+
+describe('listDirs home boundary', () => {
+  it('suggests nothing when home resolves to the filesystem root', () => {
+    expect(listDirs('/', '/').dirs).toEqual([]);
+    expect(listDirs('/e', '/').dirs).toEqual([]);
+    expect(listDirs('~/', '/').dirs).toEqual([]);
+    expect(listDirs('/', '/').home).toBe('/');
+  });
+
+  it('never resolves a typed parent that is not textually under home', () => {
+    const spy = vi.spyOn(realpathSync, 'native');
+    try {
+      expect(listDirs('/net/somehost/x', home).dirs).toEqual([]);
+      expect(listDirs('/etc/', home).dirs).toEqual([]);
+      expect(listDirs(`${base}/outside/`, home).dirs).toEqual([]);
+      expect(listDirs(`${home}-sibling/`, home).dirs).toEqual([]);
+      const resolved = spy.mock.calls.map((c) => String(c[0]));
+      expect(resolved.every((p) => p === home)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('still resolves a parent under home', () => {
+    const spy = vi.spyOn(realpathSync, 'native');
+    try {
+      expect(listDirs('~/pro', home).dirs).toHaveLength(2);
+      expect(spy.mock.calls.some((c) => String(c[0]).startsWith(`${home}/`))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

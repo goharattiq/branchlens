@@ -43,8 +43,14 @@ export function listDirs(prefix: string, home: string): ListDirsResult {
     const parent = expanded.slice(0, slash + 1);
     const partial = expanded.slice(slash + 1);
     const realHome = tryRealpath(home);
+    // A home of `/` would make every folder "inside home".
+    if (!realHome || realHome === '/') return empty;
+    // Resolve only a parent that is already spelled under home: a path outside it (say an automount like
+    // /net/<host>/) must never reach the filesystem, not even to be rejected afterwards.
+    const spelled = parent.replace(/\/+$/, '');
+    if (!isUnder(spelled, home.replace(/\/+$/, '')) && !isUnder(spelled, realHome)) return empty;
     const realParent = tryRealpath(parent);
-    if (!realHome || !realParent || !isUnder(realParent, realHome)) return empty;
+    if (!realParent || !isUnder(realParent, realHome)) return empty;
 
     const needle = partial.toLowerCase();
     const showDot = partial.startsWith('.');
