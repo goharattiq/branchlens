@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { createHandlers, EMPTY_TREE, parseGitVersion, validateRef, versionAtLeast } from '../src/methods';
 import { DIFF_FLAGS, HostError } from '../src/git';
 import { loadConfig, saveConfig } from '../src/config';
-import { fixtureEnv, makeRepo, type TestRepo } from './fixture';
+import { fixtureEnv, GIT_TIMEOUT_MS, makeRepo, type TestRepo } from './fixture';
 import type {
   BranchList,
   CompareSummary,
@@ -37,7 +37,7 @@ let bigSha = '';
 const SPACE_FILE = 'dir with space/we[ird] ü.txt';
 
 function rawGit(cwd: string, args: string[]): Buffer {
-  return execFileSync('git', args, { cwd, env: fixtureEnv(), maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd, env: fixtureEnv(), maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 async function code(p: Promise<unknown>): Promise<string> {
@@ -135,7 +135,7 @@ describe('versions', () => {
   });
   it('hostInfo reports the real git', async () => {
     const info = (await h.hostInfo({})) as HostInfo;
-    const real = execFileSync('git', ['--version'], { encoding: 'utf8' }).match(/(\d+\.\d+(?:\.\d+)?)/)![1];
+    const real = execFileSync('git', ['--version'], { timeout: GIT_TIMEOUT_MS, encoding: 'utf8' }).match(/(\d+\.\d+(?:\.\d+)?)/)![1];
     expect(info.version).toBe('0.1.0');
     expect(info.gitVersion).toBe(real);
     const [maj, min] = real.split('.').map(Number);
@@ -179,6 +179,7 @@ describe('compareSummary', () => {
   });
   it('reports NO_MERGE_BASE for unrelated histories', async () => {
     const orphan = execFileSync('git', ['commit-tree', EMPTY_TREE, '-m', 'orphan'], {
+      timeout: GIT_TIMEOUT_MS,
       cwd: repo.dir,
       encoding: 'utf8',
       env: { ...fixtureEnv(), GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@e' },
@@ -536,7 +537,7 @@ describe('listWorktrees', () => {
   let featureHead: string;
   const later = { ...fixtureEnv(), GIT_COMMITTER_DATE: '2030-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2030-01-01T00:00:00Z' };
   const inFeature = (...args: string[]): string =>
-    execFileSync('git', args, { cwd: featurePath, encoding: 'utf8', env: later, stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd: featurePath, encoding: 'utf8', env: later, stdio: ['ignore', 'pipe', 'pipe'] });
 
   beforeAll(async () => {
     wtRepo = await makeRepo();
@@ -568,9 +569,12 @@ describe('listWorktrees', () => {
     const newestPath = join(wtWork, 'aaa-newest');
     wtRepo.git('worktree', 'add', '-q', '-b', 'newest', newestPath, base);
     writeFileSync(join(newestPath, 'n.txt'), 'n\n');
-    execFileSync('git', ['add', '-A'], { cwd: newestPath, env: later });
-    execFileSync('git', ['commit', '-q', '-m', 'n'], { cwd: newestPath, env: { ...later, GIT_COMMITTER_DATE: '2031-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2031-01-01T00:00:00Z' } });
-    wtRepo.git('worktree', 'add', '-q', '--orphan', '-b', 'unborn', join(wtWork, 'bbb-unborn')); // unborn branch: head null
+    execFileSync('git', ['add', '-A'], { timeout: GIT_TIMEOUT_MS, cwd: newestPath, env: later });
+    execFileSync('git', ['commit', '-q', '-m', 'n'], { timeout: GIT_TIMEOUT_MS, cwd: newestPath, env: { ...later, GIT_COMMITTER_DATE: '2031-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2031-01-01T00:00:00Z' } });
+    // Unborn branch (head null). `worktree add --orphan` needs git 2.42; this works on the 2.36 baseline.
+    const unbornPath = join(wtWork, 'bbb-unborn');
+    wtRepo.git('worktree', 'add', '-q', '--detach', unbornPath, base);
+    execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/unborn'], { timeout: GIT_TIMEOUT_MS, cwd: unbornPath, env: fixtureEnv() });
   });
   afterAll(() => {
     rmSync(wtRepo.dir, { recursive: true, force: true });
@@ -638,7 +642,7 @@ describe('listWorktrees', () => {
   it('gives null ahead/behind when the histories are unrelated', async () => {
     const orphan = join(wtWork, 'orphan-wt');
     wtRepo.git('worktree', 'add', '-q', '--detach', orphan, 'develop');
-    const run = (...args: string[]) => execFileSync('git', args, { cwd: orphan, env: fixtureEnv(), stdio: 'ignore' });
+    const run = (...args: string[]) => execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd: orphan, env: fixtureEnv(), stdio: 'ignore' });
     try {
       run('checkout', '-q', '--orphan', 'unrelated');
       run('rm', '-rfq', '.');
@@ -685,7 +689,7 @@ describe('compareSummary: worktree', () => {
   let featureSha: string;
   let sum: CompareSummary;
   const inWt = (...args: string[]): string =>
-    execFileSync('git', args, { cwd: wt, encoding: 'utf8', env: fixtureEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd: wt, encoding: 'utf8', env: fixtureEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   const onDisk = (rel: string, text: string | Buffer) => {
     mkdirSync(dirname(join(wt, rel)), { recursive: true });
     writeFileSync(join(wt, rel), text);
@@ -731,7 +735,7 @@ describe('compareSummary: worktree', () => {
     onDisk('empty.txt', '');
     symlinkSync('/etc/hosts', join(wt, 'outside-link'));
     mkdirSync(join(wt, 'nested'));
-    execFileSync('git', ['init', '-q'], { cwd: join(wt, 'nested'), env: fixtureEnv() });
+    execFileSync('git', ['init', '-q'], { timeout: GIT_TIMEOUT_MS, cwd: join(wt, 'nested'), env: fixtureEnv() });
     writeFileSync(join(wt, 'nested', 'n.txt'), 'n\n');
 
     sum = (await call({ compare: 'feature', worktreePath: wt })) as CompareSummary;
@@ -803,7 +807,7 @@ describe('compareSummary: worktree', () => {
 
   it('hashes an untracked symlink as its link text, never reading the target', () => {
     const link = byPath(sum).get('outside-link')!;
-    const linkBlob = execFileSync('git', ['hash-object', '--stdin'], { input: '/etc/hosts', encoding: 'utf8' }).trim();
+    const linkBlob = execFileSync('git', ['hash-object', '--stdin'], { timeout: GIT_TIMEOUT_MS, input: '/etc/hosts', encoding: 'utf8' }).trim();
     expect(link).toMatchObject({ status: 'A', uncommitted: 'untracked', additions: 1, deletions: 0, newBlob: linkBlob });
   });
 
@@ -877,7 +881,7 @@ describe('worktree files', () => {
     writeFileSync(join(wt, rel), text);
   };
   const inWt = (...args: string[]): string =>
-    execFileSync('git', args, { cwd: wt, encoding: 'utf8', env: fixtureEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd: wt, encoding: 'utf8', env: fixtureEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   const diff = (params: object) => wh.fileDiff({ repo: wRepoId, from: baseSha, to: 'WORKTREE', worktreePath: wt, compare: 'feature', ...params });
   const content = (params: object) => wh.fileContent({ repo: wRepoId, rev: 'WORKTREE', worktreePath: wt, compare: 'feature', ...params });
   const text = async (params: object): Promise<string> => {
@@ -989,7 +993,7 @@ describe('worktree files', () => {
       }
       chmodSync(join(ref, 'run.sh'), 0o755);
       for (const [rel] of PARITY) {
-        const r = spawnSync('git', ['diff', '--no-index', '--unified=3', ...DIFF_FLAGS, '--', '/dev/null', rel], { cwd: ref, env: fixtureEnv() });
+        const r = spawnSync('git', ['diff', '--no-index', '--unified=3', ...DIFF_FLAGS, '--', '/dev/null', rel], { timeout: GIT_TIMEOUT_MS, cwd: ref, env: fixtureEnv() });
         expect(r.status).toBe(1);
         expect(await text({ path: rel, untracked: true })).toBe(r.stdout.toString('utf8'));
       }

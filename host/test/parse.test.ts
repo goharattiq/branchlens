@@ -5,7 +5,7 @@ import { DIFF_FLAGS } from '../src/git';
 import {
   FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRawNumstatByPath, parseRefs, parseWorktreeList,
 } from '../src/parse';
-import { makeRepo, type TestRepo } from './fixture';
+import { GIT_TIMEOUT_MS, makeRepo, type TestRepo } from './fixture';
 
 const ZERO = '0'.repeat(40);
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -24,7 +24,7 @@ function rawDiff(repo: TestRepo, from: string, to: string): Buffer {
   return execFileSync(
     'git',
     ['diff', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, `${from}..${to}`],
-    { cwd: repo.dir },
+    { cwd: repo.dir, timeout: GIT_TIMEOUT_MS },
   );
 }
 

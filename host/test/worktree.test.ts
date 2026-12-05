@@ -12,7 +12,7 @@ import {
 } from '../src/worktree';
 import { createHandlers, untrackedAdditions } from '../src/methods';
 import { saveConfig } from '../src/config';
-import { fixtureEnv, makeRepo, type TestRepo } from './fixture';
+import { fixtureEnv, GIT_TIMEOUT_MS, makeRepo, type TestRepo } from './fixture';
 import type { CompareSummary } from '../../shared/types';
 
 const cleanups: string[] = [];
@@ -34,7 +34,7 @@ function tempDir(): string {
 
 /** Fixture git in an arbitrary directory (e.g. a linked worktree), ignoring the user's config. */
 function gitIn(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: fixtureEnv() });
+  return execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: fixtureEnv() });
 }
 
 /** Adds a linked worktree on a new branch at `sha` and returns its (non-realpath'd) path. */

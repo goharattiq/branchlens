@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { discoverRepos, resolveRepo } from '../src/repos';
 import { HostError } from '../src/git';
-import { fixtureEnv } from './fixture';
+import { fixtureEnv, GIT_TIMEOUT_MS } from './fixture';
 
 let top: string; // realpath'd temp dir holding root + outside
 let root: string;
@@ -13,7 +13,7 @@ let outside: string;
 let wt1: string;
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', env: fixtureEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', args, { timeout: GIT_TIMEOUT_MS, cwd, encoding: 'utf8', env: fixtureEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function initRepo(dir: string): void {
