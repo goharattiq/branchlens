@@ -9,6 +9,8 @@ import { DIFF_FLAGS, HostError, runGit } from '../src/git';
 import {
   countChanges, hashOnDisk, insideWorktree, NO_INDEX_REFRESH_ARGS, noRepoToolsArgs, resolveWorktree, workingTreeArgs,
 } from '../src/worktree';
+import { createHandlers } from '../src/methods';
+import { saveConfig } from '../src/config';
 import { fixtureEnv, makeRepo, type TestRepo } from './fixture';
 
 const cleanups: string[] = [];
@@ -298,7 +300,12 @@ describe('read-only guarantees', () => {
     const before = indexPaths.map((p) => readFileSync(p));
 
     // Later tasks add their calls here (listWorktrees, compareSummary/fileDiff/fileContent with worktreePath).
+    const configFile = join(tempDir(), 'config.json');
+    saveConfig(configFile, { roots: [realpathSync(repo.dir)], gitPath: 'git' });
+    const handlers = createHandlers({ configFile });
+    const repoId = join(realpathSync(repo.dir), '.git');
     const actions: Array<(cwd: string) => Promise<unknown>> = [
+      () => handlers.listWorktrees({ repo: repoId, base: 'develop' }),
       (cwd) => countChanges('git', cwd),
       (cwd) => hashOnDisk('git', cwd, ['a.txt', 'b.txt', 'untracked.txt']),
       (cwd) => workingTreeDiff(cwd, sha),
@@ -375,7 +382,12 @@ describe('read-only guarantees', () => {
     armSub(3);
 
     // Later tasks add compareSummary/fileDiff with worktreePath here.
+    const configFile = join(markerDir, 'config.json');
+    saveConfig(configFile, { roots: [realpathSync(repo.dir)], gitPath: 'git' });
+    const handlers = createHandlers({ configFile });
+    const repoId = join(realpathSync(repo.dir), '.git');
     const actions: Array<() => Promise<unknown>> = [
+      () => handlers.listWorktrees({ repo: repoId, base: 'develop' }),
       () => countChanges('git', repo.dir),
       () => hashOnDisk('git', repo.dir, ['a.txt', 'b.txt', '.gitattributes']),
       () => workingTreeDiff(repo.dir, sha),

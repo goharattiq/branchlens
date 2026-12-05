@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type {
   BranchList,
@@ -8,11 +8,13 @@ import type {
   FileDiffResult,
   HostInfo,
   MethodName,
+  Worktree,
 } from '../../shared/types';
 import { expandHome, loadConfig, resolveRoot, saveConfig, type HostConfig } from './config';
 import { DIFF_FLAGS, HostError, runGit } from './git';
-import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs } from './parse';
+import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs, parseWorktreeList, type WorktreeEntry } from './parse';
 import { discoverRepos, resolveRepo } from './repos';
+import { countChanges } from './worktree';
 
 /** The empty tree: used as `from` when the first selected commit is a root commit. */
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -26,6 +28,8 @@ const LARGE_DIFF_CACHE_SIZE = 5;
 const BINARY_SNIFF_BYTES = 8000;
 const FETCH_TIMEOUT_MS = 60_000;
 const HEX_SHA = /^[0-9a-fA-F]{4,40}$/;
+const WORKTREE_CONCURRENCY = 4;
+const UNBORN_HEAD = /^0+$/; // `HEAD 000…` in worktree list: a branch with no commits yet
 
 // ---------------------------------------------------------------------------------------------
 // Param validation
@@ -183,6 +187,20 @@ function diffResult(d: DiffText, allowLarge: boolean, chunk: number): FileDiffRe
   };
 }
 
+/** `fn` over `items` with at most `limit` in flight; results keep the input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 export function createHandlers(ctx: { configFile: string }): Record<MethodName, Handler> {
@@ -250,6 +268,49 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     if (all !== firstParent) throw notChain();
   }
 
+  /**
+   * One overview row. Each git lookup fails on its own into null, so a broken worktree never fails the whole list.
+   * Object lookups run in the main repo (the object store is shared), so a missing folder needs no git run inside it.
+   */
+  async function worktreeRow(r: Repo, e: WorktreeEntry, baseSha: string | null): Promise<Worktree> {
+    const head = e.head !== null && !UNBORN_HEAD.test(e.head) ? e.head : null;
+    const missing = !existsSync(e.path);
+    const attempt = async <T>(fn: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await fn();
+      } catch {
+        return null;
+      }
+    };
+    const lastCommitTime = head === null ? null : await attempt(async () => {
+      const t = await r.git(['log', '-1', '--no-show-signature', '--format=%ct', head, '--']);
+      const n = Number(t.stdout.toString('utf8').trim());
+      return Number.isInteger(n) ? n : null;
+    });
+    const counts = baseSha === null || head === null ? null : await attempt(async () => {
+      await r.git(['merge-base', baseSha, head]); // fails when the histories are unrelated
+      const c = await r.git(['rev-list', '--left-right', '--count', `${baseSha}...${head}`, '--']);
+      const [behind, ahead] = c.stdout.toString('utf8').trim().split(/\s+/).map(Number);
+      return Number.isInteger(behind) && Number.isInteger(ahead) ? { behind, ahead } : null;
+    });
+    const changedFiles = missing ? null : await attempt(() => countChanges(r.cfg.gitPath, e.path));
+    const real = tryRealpath(e.path);
+    return {
+      path: e.path,
+      isMain: e.path === r.path || (real !== null && real === r.path),
+      branch: e.branch,
+      head,
+      locked: e.locked,
+      lockReason: e.lockReason,
+      prunable: e.prunable || missing,
+      missing,
+      ahead: counts?.ahead ?? null,
+      behind: counts?.behind ?? null,
+      changedFiles,
+      lastCommitTime,
+    };
+  }
+
   function roots(cfg: HostConfig): string[] {
     return [...cfg.roots];
   }
@@ -258,11 +319,24 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     async hostInfo(): Promise<HostInfo> {
       const cfg = loadConfig(ctx.configFile);
       const gv = await gitVersion(cfg.gitPath);
-      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true };
+      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true, supportsWorktrees: true };
     },
 
-    async listWorktrees(): Promise<never> {
-      throw new HostError('UNKNOWN_METHOD', 'listWorktrees is not implemented yet');
+    async listWorktrees(params): Promise<Worktree[]> {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const base = p.base === undefined || p.base === null ? null : reqString(p, 'base');
+      const r = await openRepo(repoId);
+      const baseSha = base === null ? null : await r.ref(base); // a bad base fails the call, before any per-entry work
+      const out = await r.git(['worktree', 'list', '--porcelain']);
+      const entries = parseWorktreeList(out.stdout.toString('utf8')).filter((e) => !e.bare);
+      const rows = await mapLimit(entries, WORKTREE_CONCURRENCY, (e) => worktreeRow(r, e, baseSha));
+      // git lists the main copy first; keep it there, then newest commit first with unknown times last.
+      const main = rows.filter((w) => w.isMain);
+      const rest = rows
+        .filter((w) => !w.isMain)
+        .sort((a, b) => (b.lastCommitTime ?? -1) - (a.lastCommitTime ?? -1)); // unknown (null) sorts last
+      return [...main, ...rest];
     },
 
     async getRoots(): Promise<string[]> {

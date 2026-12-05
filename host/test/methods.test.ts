@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHandlers, EMPTY_TREE, parseGitVersion, validateRef, versionAtLeast } from '../src/methods';
@@ -14,6 +14,7 @@ import type {
   FileDiffResult,
   HostInfo,
   Repo,
+  Worktree,
 } from '../../shared/types';
 
 type Handlers = ReturnType<typeof createHandlers>;
@@ -141,6 +142,7 @@ describe('versions', () => {
     expect(info.supportsRemergeDiff).toBe(maj > 2 || (maj === 2 && min >= 36));
     // The extension offers "Hide whitespace changes" only to a helper that says it honours it.
     expect(info.supportsIgnoreWhitespace).toBe(true);
+    expect(info.supportsWorktrees).toBe(true);
   });
 });
 
@@ -520,6 +522,123 @@ describe('listBranches', () => {
     } finally {
       repo.git('checkout', '-q', 'feature/TXT-1');
     }
+  });
+});
+
+describe('listWorktrees', () => {
+  let wtRepo: TestRepo;
+  let wtWork: string;
+  let wtRepoId: string;
+  let wh: Handlers;
+  let featurePath: string;
+  let gonePath: string;
+  let goneHead: string;
+  let featureHead: string;
+  const later = { ...fixtureEnv(), GIT_COMMITTER_DATE: '2030-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2030-01-01T00:00:00Z' };
+  const inFeature = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: featurePath, encoding: 'utf8', env: later, stdio: ['ignore', 'pipe', 'pipe'] });
+
+  beforeAll(async () => {
+    wtRepo = await makeRepo();
+    wtWork = realpathSync(mkdtempSync(join(tmpdir(), 'lbr-wtlist-')));
+    const realDir = realpathSync(wtRepo.dir);
+    wtRepoId = join(realDir, '.git');
+    const cfg = join(wtWork, 'config.json');
+    saveConfig(cfg, { roots: [realDir], gitPath: 'git' });
+    wh = createHandlers({ configFile: cfg });
+
+    wtRepo.write('a.txt', 'a\n');
+    wtRepo.write('b.txt', 'b\n');
+    const base = wtRepo.commit('base');
+    featurePath = join(wtWork, 'feature-wt');
+    wtRepo.git('worktree', 'add', '-q', '-b', 'feature', featurePath, base);
+    writeFileSync(join(featurePath, 'f1.txt'), '1\n');
+    inFeature('add', '-A');
+    inFeature('commit', '-q', '-m', 'f1');
+    writeFileSync(join(featurePath, 'f2.txt'), '2\n');
+    inFeature('add', '-A');
+    inFeature('commit', '-q', '-m', 'f2');
+    featureHead = inFeature('rev-parse', 'HEAD').trim();
+    writeFileSync(join(featurePath, 'a.txt'), 'modified\n');
+    gonePath = join(wtWork, 'gone-wt');
+    wtRepo.git('worktree', 'add', '-q', '-b', 'gone', gonePath, base);
+    goneHead = base;
+    rmSync(gonePath, { recursive: true, force: true });
+  });
+  afterAll(() => {
+    rmSync(wtRepo.dir, { recursive: true, force: true });
+    rmSync(wtWork, { recursive: true, force: true });
+  });
+
+  const list = (params: object = {}) => wh.listWorktrees({ repo: wtRepoId, ...params }) as Promise<Worktree[]>;
+
+  it('lists the main copy first, then the rest by last commit time, newest first', async () => {
+    const wts = await list({ base: 'develop' });
+    expect(wts).toHaveLength(3);
+    expect(wts[0].isMain).toBe(true);
+    expect(realpathSync(wts[0].path)).toBe(realpathSync(wtRepo.dir));
+    expect(wts[0].branch).toBe('develop');
+    expect(wts.slice(1).every((w) => !w.isMain)).toBe(true);
+    // feature's commits are dated 2030, newer than main's, yet main stays first
+    expect(wts.map((w) => w.branch)).toEqual(['develop', 'feature', 'gone']);
+  });
+
+  it('reports ahead/behind, changed files and commit time for a linked worktree', async () => {
+    const f = (await list({ base: 'develop' })).find((w) => w.branch === 'feature')!;
+    expect(f).toMatchObject({
+      isMain: false, head: featureHead, ahead: 2, behind: 0, changedFiles: 1,
+      locked: false, lockReason: null, prunable: false, missing: false,
+      lastCommitTime: Date.parse('2030-01-01T00:00:00Z') / 1000,
+    });
+    expect(realpathSync(f.path)).toBe(realpathSync(featurePath));
+  });
+
+  it('counts behind when the base has moved on', async () => {
+    wtRepo.write('moved.txt', 'm\n');
+    wtRepo.commit('develop moves');
+    try {
+      const f = (await list({ base: 'develop' })).find((w) => w.branch === 'feature')!;
+      expect([f.ahead, f.behind]).toEqual([2, 1]);
+    } finally {
+      wtRepo.git('reset', '-q', '--hard', 'HEAD~1');
+    }
+  });
+
+  it('marks a worktree whose folder was deleted as missing and prunable, without failing the call', async () => {
+    expect(existsSync(gonePath)).toBe(false);
+    const g = (await list({ base: 'develop' })).find((w) => w.branch === 'gone')!;
+    expect(g).toMatchObject({ missing: true, prunable: true, changedFiles: null, head: goneHead, isMain: false });
+    expect(g.lastCommitTime).toEqual(expect.any(Number));
+  });
+
+  it('gives null ahead/behind without a base', async () => {
+    for (const w of await list()) {
+      expect(w.ahead).toBeNull();
+      expect(w.behind).toBeNull();
+    }
+    const f = (await list()).find((w) => w.branch === 'feature')!;
+    expect(f.changedFiles).toBe(1);
+  });
+
+  it('rejects a bad base with BAD_REF', async () => {
+    expect(await code(list({ base: 'no-such-branch' }))).toBe('BAD_REF');
+    expect(await code(list({ base: '--output=x' }))).toBe('BAD_REF');
+  });
+
+  it('shows a detached worktree with no branch', async () => {
+    const det = join(wtWork, 'detached-wt');
+    wtRepo.git('worktree', 'add', '-q', '--detach', det, 'develop');
+    try {
+      const d = (await list({ base: 'develop' })).find((w) => realpathSync(w.path) === realpathSync(det))!;
+      expect(d).toMatchObject({ branch: null, ahead: 0, behind: 0, changedFiles: 0 });
+      expect(d.head).toMatch(/^[0-9a-f]{40}$/);
+    } finally {
+      wtRepo.git('worktree', 'remove', '--force', det);
+    }
+  });
+
+  it('rejects a missing repo parameter', async () => {
+    expect(await code(wh.listWorktrees({}))).toBe('BAD_PARAMS');
   });
 });
 
