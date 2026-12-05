@@ -1,5 +1,6 @@
-import { realpathSync } from 'node:fs';
-import { isAbsolute, join, sep } from 'node:path';
+import { createHash } from 'node:crypto';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { HostError, runGit } from './git';
 import { parseWorktreeList } from './parse';
 
@@ -109,27 +110,64 @@ export async function countChanges(gitPath: string, worktree: string): Promise<n
 }
 
 /**
- * `git hash-object --no-filters -- <paths…>` (batches of 500), one sha per path, in order. Never `-w`, so nothing
- * is written to the object store. Large files are still hashed (git streams them); callers skip line counting.
+ * On-disk blob id per path, in order, as git would store it. Never writes to the object store.
+ * - Symlinks are never followed: they hash as git stores them, a blob of the link text (`readlink`), computed here
+ *   with the repo's object format (`git hash-object` would hash the target's bytes, possibly outside the worktree).
+ * - Other paths must resolve inside the worktree (else HostError('BAD_PARAMS')) and use
+ *   `git hash-object --no-filters -- <paths…>` in batches of 500. Never `-w`.
+ * Large files are still hashed (git streams them); callers skip line counting.
  */
 export async function hashOnDisk(gitPath: string, worktree: string, paths: string[]): Promise<string[]> {
   if (paths.length === 0) return [];
-  const tools = await workingTreeArgs(gitPath, worktree);
-  const shas: string[] = [];
-  for (let i = 0; i < paths.length; i += HASH_BATCH) {
-    const batch = paths.slice(i, i + HASH_BATCH);
-    const { stdout } = await runGit({
-      gitPath,
-      cwd: worktree,
-      args: [...tools, 'hash-object', '--no-filters', '--', ...batch],
-    });
-    const out = stdout.toString('utf8').split('\n').filter((l) => l !== '');
-    if (out.length !== batch.length) {
-      throw new HostError('GIT_FAILED', `git hash-object: expected ${batch.length} ids, got ${out.length}`);
+  const shas: string[] = new Array(paths.length);
+  const fileIdx: number[] = [];
+  const linkIdx: number[] = [];
+  paths.forEach((p, i) => {
+    let isLink = false;
+    try {
+      isLink = lstatSync(join(worktree, p)).isSymbolicLink();
+    } catch {
+      // missing: falls through to the containment check, which rejects it
     }
-    shas.push(...out);
+    // A link's own directory must be inside too, or its text would be read from outside the worktree.
+    if (isLink && insideWorktree(worktree, dirname(p))) linkIdx.push(i);
+    else if (!isLink && insideWorktree(worktree, p)) fileIdx.push(i);
+    else throw new HostError('BAD_PARAMS', `path is not a file inside the worktree: ${p}`);
+  });
+
+  if (linkIdx.length > 0) {
+    const algo = await objectFormat(gitPath, worktree);
+    for (const i of linkIdx) {
+      const target = readlinkSync(join(worktree, paths[i]), { encoding: 'buffer' });
+      shas[i] = createHash(algo).update(`blob ${target.length}\0`).update(target).digest('hex');
+    }
+  }
+
+  if (fileIdx.length > 0) {
+    const tools = await workingTreeArgs(gitPath, worktree);
+    for (let b = 0; b < fileIdx.length; b += HASH_BATCH) {
+      const batch = fileIdx.slice(b, b + HASH_BATCH);
+      const { stdout } = await runGit({
+        gitPath,
+        cwd: worktree,
+        args: [...tools, 'hash-object', '--no-filters', '--', ...batch.map((i) => paths[i])],
+      });
+      const out = stdout.toString('utf8').split('\n').filter((l) => l !== '');
+      if (out.length !== batch.length) {
+        throw new HostError('GIT_FAILED', `git hash-object: expected ${batch.length} ids, got ${out.length}`);
+      }
+      batch.forEach((i, k) => (shas[i] = out[k]));
+    }
   }
   return shas;
+}
+
+/** The repo's object hash (`sha1` or `sha256`), as a node:crypto algorithm name. */
+async function objectFormat(gitPath: string, cwd: string): Promise<'sha1' | 'sha256'> {
+  const { stdout } = await runGit({ gitPath, cwd, args: ['rev-parse', '--show-object-format'] });
+  const format = stdout.toString('utf8').trim();
+  if (format !== 'sha1' && format !== 'sha256') throw new HostError('GIT_FAILED', `unknown object format: ${format}`);
+  return format;
 }
 
 /** True when realpath(join(worktree, rel)) stays inside realpath(worktree). False if either can't be resolved. */

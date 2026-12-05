@@ -141,6 +141,51 @@ describe('hashOnDisk', () => {
     }
   });
 
+  it('hashes symlinks as git stores them (link text), never reading the target', async () => {
+    const repo = await repoWithCleanup();
+    const outside = join(tempDir(), 'secret.txt');
+    writeFileSync(outside, 'outside the worktree\n');
+    repo.write('t.txt', 'target\n');
+    symlinkSync('t.txt', join(repo.dir, 'in-link'));
+    symlinkSync('/etc/hosts', join(repo.dir, 'etc-link'));
+    symlinkSync(outside, join(repo.dir, 'secret-link'));
+    repo.commit('links');
+    chmodSync(outside, 0o000); // reading it would fail
+    try {
+      const paths = ['t.txt', 'in-link', 'etc-link', 'secret-link'];
+      const stored = paths.map((p) => repo.git('ls-tree', 'HEAD', '--', p).split(/\s+/)[2]);
+      expect(await hashOnDisk('git', repo.dir, paths)).toEqual(stored);
+    } finally {
+      chmodSync(outside, 0o644);
+    }
+  });
+
+  it('hashes symlinks with the repo object format (sha256)', async () => {
+    const dir = tempDir();
+    gitIn(dir, 'init', '-q', '--object-format=sha256', '-b', 'main');
+    gitIn(dir, 'config', 'user.name', 'T');
+    gitIn(dir, 'config', 'user.email', 't@example.com');
+    symlinkSync('/etc/hosts', join(dir, 'etc-link'));
+    writeFileSync(join(dir, 'f.txt'), 'f\n');
+    gitIn(dir, 'add', '-A');
+    gitIn(dir, 'commit', '-q', '-m', 'init');
+    const stored = ['etc-link', 'f.txt'].map((p) => gitIn(dir, 'ls-tree', 'HEAD', '--', p).split(/\s+/)[2]);
+    expect(stored[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(await hashOnDisk('git', dir, ['etc-link', 'f.txt'])).toEqual(stored);
+  });
+
+  it('refuses a path that resolves outside the worktree through a symlinked directory', async () => {
+    const repo = await repoWithCleanup();
+    repo.commit('init');
+    symlinkSync('/etc', join(repo.dir, 'etc-dir'));
+    await rejectsBadParams(hashOnDisk('git', repo.dir, ['etc-dir/hosts']));
+    const outDir = tempDir();
+    symlinkSync('/etc/hosts', join(outDir, 'link'));
+    symlinkSync(outDir, join(repo.dir, 'out-dir'));
+    await rejectsBadParams(hashOnDisk('git', repo.dir, ['out-dir/link']));
+    await rejectsBadParams(hashOnDisk('git', repo.dir, ['../x']));
+  });
+
   it('returns [] for no paths', async () => {
     const repo = await repoWithCleanup();
     expect(await hashOnDisk('git', repo.dir, [])).toEqual([]);
