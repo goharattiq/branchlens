@@ -39,6 +39,8 @@ export function FolderPathInput({ value, onChange, onSubmit, ariaLabel, placehol
   const supported = useListDirsSupported();
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [open, setOpen] = useState(false);
+  // The keyboard's choice only. The pointer's hover is styled by CSS and never changes what Enter or Tab
+  // act on, so a pointer resting under a newly shown list can't redirect them to a neighbouring folder.
   const [active, setActive] = useState(-1);
   const listId = useId();
   const activeRef = useRef<HTMLLIElement>(null);
@@ -53,7 +55,8 @@ export function FolderPathInput({ value, onChange, onSubmit, ariaLabel, placehol
       hostClient.call<ListDirsResult>('listDirs', { prefix: value }).then(
         (r) => {
           if (!current) return;
-          setSuggestions({ prefix: value, paths: (r?.dirs ?? []).map((d) => shorten(d, r.home)) });
+          const home = r?.home ?? '';
+          setSuggestions({ prefix: value, paths: (r?.dirs ?? []).map((d) => shorten(d, home)) });
           setActive(-1);
         },
         () => { if (current) setSuggestions(null); },
@@ -126,7 +129,6 @@ export function FolderPathInput({ value, onChange, onSubmit, ariaLabel, placehol
               key={path} id={`${listId}-${idx}`} ref={idx === active ? activeRef : undefined}
               role="option" aria-selected={idx === active}
               className={`picker-option${idx === active ? ' active' : ''}`}
-              onMouseEnter={() => setActive(idx)}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => accept(path)}
             >

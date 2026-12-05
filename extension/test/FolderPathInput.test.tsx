@@ -173,6 +173,47 @@ describe('FolderPathInput', () => {
     expect(onSubmit).toHaveBeenCalledWith('~/pro');
   });
 
+  it('hovering an option does not change what Enter submits', async () => {
+    const { user, onSubmit } = await setup();
+    await typeAndWait(user, '~/pro');
+    await user.hover(screen.getByRole('option', { name: '~/pictures' }));
+    expect(screen.getAllByRole('option').every((o) => o.getAttribute('aria-selected') === 'false')).toBe(true);
+    expect(input().getAttribute('aria-activedescendant')).toBeNull();
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith('~/pro');
+  });
+
+  it('hovering does not make Tab accept', async () => {
+    const { user } = await setup();
+    await typeAndWait(user, '~/pro');
+    await user.hover(screen.getByRole('option', { name: '~/pictures' }));
+    await user.keyboard('{Tab}');
+    expect(value()).toBe('~/pro');
+  });
+
+  it('a keyboard highlight is not moved by a pointer resting on another option', async () => {
+    const { user, onSubmit } = await setup();
+    await typeAndWait(user, '~/pro');
+    await user.keyboard('{ArrowDown}');
+    await user.hover(screen.getByRole('option', { name: '~/pictures' }));
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenCalledWith('~/projects');
+  });
+
+  it('treats a null answer as no suggestions', async () => {
+    const { user } = await setup(true, { listDirs: () => null });
+    await typeAndWait(user, '~/pro');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(input().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('shows full paths when the answer carries no home', async () => {
+    const { user } = await setup(true, { listDirs: () => ({ dirs: ['/Users/me/projects'] }) });
+    await typeAndWait(user, '~/pro');
+    expect(optionLabels()).toEqual(['/Users/me/projects']);
+  });
+
   it('ignores a slow answer for an older prefix', async () => {
     let releaseSlow!: () => void;
     const slow = new Promise<void>((r) => { releaseSlow = r; });

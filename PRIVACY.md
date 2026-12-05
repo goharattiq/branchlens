@@ -18,7 +18,9 @@ There is no analytics, no telemetry, no account and no server.
   (`~/.branchlens`). The extension talks to it through Chrome's native messaging, which never leaves your machine. The
   helper only runs read-only git commands, except `git fetch --prune` when you press the **Fetch** button. That command
   contacts your repository's own remote exactly as running `git fetch` in a terminal would.
-- **Project folders** you add on the Settings page are stored in `~/.branchlens/config.json`.
+- **Project folders** you add on the Settings page are stored in `~/.branchlens/config.json`. While you type a project
+  folder, the helper lists folder names (never files or their contents) under your home folder to suggest completions;
+  nothing is stored or sent anywhere.
 - **Pre-flight checks** run inside your browser on the diffs the helper returns; nothing is uploaded. **Export
   settings** writes a JSON file to your Downloads folder and **Import** reads one you choose; neither contacts a server.
 

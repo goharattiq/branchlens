@@ -159,6 +159,7 @@ describe('WorktreesPanel new tab and remove command', () => {
     const { onOpen, onClose } = renderPanel([main, feature]);
     await userEvent.setup().click(within(screen.getAllByRole('listitem')[1]).getByRole('button', { name: 'Open review in new tab' }));
     expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].active).not.toBe(false); // the explicit button may take focus
     expect(createdState()).toEqual({ repo: '/p/alpha/.git', base: 'main', compare: 'feat/tooltips', tab: 'files' });
     expect(new URL(create.mock.calls[0][0].url).pathname).toBe(location.pathname);
     expect(onOpen).not.toHaveBeenCalled();
@@ -179,6 +180,7 @@ describe('WorktreesPanel new tab and remove command', () => {
     await user.keyboard(key);
     await user.click(screen.getByRole('button', { name: 'Review feat/tooltips' }));
     expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].active).toBe(false);
     expect(createdState().compare).toBe('feat/tooltips');
     expect(onOpen).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
@@ -188,6 +190,7 @@ describe('WorktreesPanel new tab and remove command', () => {
     const { onOpen } = renderPanel([feature]);
     fireEvent(screen.getByRole('button', { name: 'Review feat/tooltips' }), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
     expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].active).toBe(false);
     expect(createdState().compare).toBe('feat/tooltips');
     expect(onOpen).not.toHaveBeenCalled();
   });

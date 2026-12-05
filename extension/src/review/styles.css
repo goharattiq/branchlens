@@ -374,7 +374,7 @@ input[type="checkbox"] { accent-color: var(--bgColor-accent-emphasis); margin: 0
   border-radius: var(--radius);
   cursor: pointer;
 }
-.picker-option.active { background: var(--control-transparent-bgColor-hover); }
+.picker-option.active, .folder-input-list .picker-option:hover { background: var(--control-transparent-bgColor-hover); }
 .picker-option[aria-selected="true"] .picker-option-label { font-weight: 600; }
 .picker-check { flex: none; display: inline-flex; width: 16px; color: var(--fgColor-default); }
 .picker-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

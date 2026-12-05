@@ -90,9 +90,9 @@ export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose
   const idBase = useId();
   const open = (w: Worktree) => { onOpen(w); onClose(); };
   /** The same review, in a tab of its own; the panel stays open for the next one. */
-  const openInTab = (w: Worktree) => {
+  const openInTab = (w: Worktree, background = false) => {
     const query = encodeUrlState({ repo: repoId, base, compare: w.branch ?? w.head ?? undefined, tab: 'files' });
-    openTab(`${location.origin}${location.pathname}?${query}`);
+    openTab(`${location.origin}${location.pathname}?${query}`, { background });
   };
 
   return (
@@ -118,8 +118,8 @@ export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose
                 ) : (
                   <button
                     type="button" className="worktree-main" aria-label={`Review ${labelOf(w)}`}
-                    onClick={(e) => (e.ctrlKey || e.metaKey ? openInTab(w) : open(w))}
-                    onAuxClick={(e) => { if (e.button === 1) openInTab(w); }}
+                    onClick={(e) => (e.ctrlKey || e.metaKey ? openInTab(w, true) : open(w))}
+                    onAuxClick={(e) => { if (e.button === 1) openInTab(w, true); }}
                   ><Summary w={w} nameId={nameId} /></button>
                 )}
                 <span className="worktree-actions">

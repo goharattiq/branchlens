@@ -357,7 +357,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 | **Host config** | `~/.branchlens/config.json`: your project folders and the path to `git` |
 | **Host manifest** | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.branchlens.host.json` |
 | **Review state** | `chrome.storage.local`: viewed ticks, private line notes, global and repo skip rules, hidden repos, last base/compare per repo, view preferences (layout, whitespace, wrap, tree, editor, code size, GitHub button), pre-flight checks and the cached repo list. Settings → Data exports and imports them as JSON. |
-| **Your repos** | Read only. BranchLens reads committed history; a worktree's uncommitted files are read from disk only when you include them, and never written. No tool your repo configures is run, and only `git fetch --prune` changes anything (remote refs). |
+| **Your repos** | Read only. BranchLens reads committed history; a worktree's uncommitted files are read from disk only when you include them, and never written. No tool your repo configures is run, and only `git fetch --prune` changes anything (remote refs). While you type a project folder, the host lists folder names (never files or contents) under your home folder for autocomplete; nothing is stored or sent. |
 
 </details>
 
@@ -374,7 +374,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 - 🔎 **Validate before use.** Refs are checked before git sees them, and file paths always go after `--`.
 - 📦 **Stay under 1 MB.** Chrome drops any native message over 1 MB, so the file list and each file's diff are fetched separately, and a very large diff waits for a "load anyway".
 - 🔀 **Merges aren't yours.** A merge commit is never diffed against its first parent, and commit ranges never include one.
-- 🔒 **Read-only by default.** Only the Fetch button may change anything, and it never runs on its own. Uncommitted changes are read from disk only when you include them, and git is told not to refresh the index or run your repo's filters and fsmonitor.
+- 🔒 **Read-only by default.** Only the Fetch button may change anything, and it never runs on its own. Uncommitted changes are read from disk only when you include them, and git is told not to refresh the index or run your repo's filters and fsmonitor. Folder autocomplete only lists folder names under your home folder, never files or contents.
 
 <img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" alt="divider" />
 
