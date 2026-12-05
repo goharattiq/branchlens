@@ -4,7 +4,7 @@ import {
   chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DIFF_FLAGS, HostError, runGit } from '../src/git';
 import {
   countChanges, hashOnDisk, insideWorktree, NO_INDEX_REFRESH_ARGS, noRepoToolsArgs, resolveWorktree, workingTreeArgs,
@@ -186,6 +186,15 @@ describe('hashOnDisk', () => {
     await rejectsBadParams(hashOnDisk('git', repo.dir, ['../x']));
   });
 
+  it('refuses an absolute path, even one that also exists under the worktree', async () => {
+    const repo = await repoWithCleanup();
+    repo.commit('init');
+    const outside = join(tempDir(), 'secret.txt');
+    writeFileSync(outside, 'outside\n');
+    repo.write(outside, 'decoy inside\n'); // join(worktree, outside) exists, so a join-based check alone passes
+    await rejectsBadParams(hashOnDisk('git', repo.dir, [outside]));
+  });
+
   it('returns [] for no paths', async () => {
     const repo = await repoWithCleanup();
     expect(await hashOnDisk('git', repo.dir, [])).toEqual([]);
@@ -212,6 +221,20 @@ describe('insideWorktree', () => {
   it('rejects a path through a symlink pointing outside', () => {
     expect(insideWorktree(root, 'link/hosts')).toBe(false);
   });
+
+  it('rejects a sibling directory that shares the worktree path as a prefix', () => {
+    const evil = `${root}-evil`;
+    cleanups.push(evil);
+    execFileSync('mkdir', ['-p', evil]);
+    writeFileSync(join(evil, 'x.txt'), 'x');
+    symlinkSync(join(evil, 'x.txt'), join(root, 'to-evil'));
+    expect(insideWorktree(root, 'to-evil')).toBe(false);
+    expect(insideWorktree(root, `../${basename(evil)}/x.txt`)).toBe(false);
+  });
+
+  it('rejects a path that does not exist', () => {
+    expect(insideWorktree(root, 'a/missing.txt')).toBe(false);
+  });
 });
 
 describe('workingTreeArgs', () => {
@@ -234,12 +257,14 @@ describe('noRepoToolsArgs', () => {
     repo.git('config', 'filter.my.lfs.clean', 'git-lfs clean -- %f');
     repo.git('config', 'filter.my.lfs.required', 'true');
     repo.git('config', 'filter.crypt.smudge', 'git-crypt smudge');
+    repo.git('config', 'filter..clean', 'cat'); // `[filter ""]`: a driver with an empty name
     expect(await noRepoToolsArgs('git', repo.dir)).toEqual([
       '-c', 'core.fsmonitor=false',
       '-c', 'filter.my.lfs.clean=', '-c', 'filter.my.lfs.smudge=', '-c', 'filter.my.lfs.process=',
       '-c', 'filter.my.lfs.required=false',
       '-c', 'filter.crypt.clean=', '-c', 'filter.crypt.smudge=', '-c', 'filter.crypt.process=',
       '-c', 'filter.crypt.required=false',
+      '-c', 'filter..clean=', '-c', 'filter..smudge=', '-c', 'filter..process=', '-c', 'filter..required=false',
     ]);
   });
 });
@@ -303,6 +328,7 @@ describe('read-only guarantees', () => {
 
     const repo = await repoWithCleanup();
     repo.write('a.txt', 'a\n');
+    repo.write('b.txt', 'a\n');
     repo.commit('init');
     repo.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub.dir, 'sub');
     repo.commit('add submodule');
@@ -314,7 +340,9 @@ describe('read-only guarantees', () => {
     repo.git('config', 'filter.mark.smudge', touchCmd);
     repo.git('config', 'filter.mark.required', 'true');
     repo.git('config', 'core.fsmonitor', hook);
-    repo.write('.gitattributes', '* filter=mark\n');
+    repo.git('config', 'filter..clean', touchCmd); // `[filter ""]`, selected by `filter=` (empty value)
+    repo.git('config', 'filter..required', 'true');
+    repo.write('.gitattributes', '* filter=mark\nb.txt filter=\n');
     const sha = repo.commit('filters on');
 
     // The submodule's own config defines a filter the parent's config knows nothing about.
@@ -326,6 +354,7 @@ describe('read-only guarantees', () => {
     // Same-size edits / stat-only changes, so git must read (and clean-filter) content to compare.
     const armSub = (n: number) => utimesSync(join(subDir, 's.txt'), future(n), future(n));
     repo.write('a.txt', 'b\n');
+    repo.write('b.txt', 'b\n');
     armSub(1);
     rmSync(marker, { force: true });
 
@@ -334,7 +363,10 @@ describe('read-only guarantees', () => {
     const filtersOnly = tools.slice(2); // drop `-c core.fsmonitor=false`
     expect(tools.slice(0, 2)).toEqual(['-c', 'core.fsmonitor=false']);
     await runGit({ gitPath: 'git', cwd: repo.dir, args: ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--ignore-submodules=all'] });
-    expect(fired()).toBe(true); // the parent's clean filter
+    expect(fired()).toBe(true); // the parent's clean filters
+    const markOnly = ['-c', 'filter.mark.clean=', '-c', 'filter.mark.process=', '-c', 'filter.mark.required=false'];
+    await runGit({ gitPath: 'git', cwd: repo.dir, args: ['-c', 'core.fsmonitor=false', ...markOnly, 'status', '--porcelain', '--ignore-submodules=all'] });
+    expect(fired()).toBe(true); // the empty-name driver on its own
     await runGit({ gitPath: 'git', cwd: repo.dir, args: [...filtersOnly, 'status', '--porcelain', '--ignore-submodules=all'] });
     expect(fired()).toBe(true); // the fsmonitor hook
     armSub(2);
@@ -345,13 +377,13 @@ describe('read-only guarantees', () => {
     // Later tasks add compareSummary/fileDiff with worktreePath here.
     const actions: Array<() => Promise<unknown>> = [
       () => countChanges('git', repo.dir),
-      () => hashOnDisk('git', repo.dir, ['a.txt', '.gitattributes']),
+      () => hashOnDisk('git', repo.dir, ['a.txt', 'b.txt', '.gitattributes']),
       () => workingTreeDiff(repo.dir, sha),
     ];
     for (const action of actions) {
       await action();
       expect(fired()).toBe(false);
     }
-    expect(await countChanges('git', repo.dir)).toBe(1);
+    expect(await countChanges('git', repo.dir)).toBe(2);
   });
 });

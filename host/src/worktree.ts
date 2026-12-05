@@ -24,7 +24,8 @@ export async function noRepoToolsArgs(gitPath: string, cwd: string): Promise<str
   for (const key of stdout.toString('utf8').split('\0')) {
     const rest = key.slice('filter.'.length);
     const dot = rest.lastIndexOf('.');
-    if (!key.startsWith('filter.') || dot <= 0) continue;
+    // dot === 0 is `[filter ""]` (empty name, selected by `filter=`): it must be neutralised too.
+    if (!key.startsWith('filter.') || dot < 0) continue;
     const name = rest.slice(0, dot);
     // `-c` splits at the first '=', so a name containing one can't be overridden: refuse rather than run it.
     if (name.includes('=')) throw new HostError('GIT_FAILED', `cannot neutralise filter driver "${name}"`);
@@ -123,6 +124,8 @@ export async function hashOnDisk(gitPath: string, worktree: string, paths: strin
   const fileIdx: number[] = [];
   const linkIdx: number[] = [];
   paths.forEach((p, i) => {
+    // git resolves an absolute path itself, not under the worktree, so it would bypass the checks below.
+    if (isAbsolute(p)) throw new HostError('BAD_PARAMS', `path must be relative to the worktree: ${p}`);
     let isLink = false;
     try {
       isLink = lstatSync(join(worktree, p)).isSymbolicLink();
