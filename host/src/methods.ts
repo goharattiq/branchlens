@@ -2,7 +2,7 @@ import {
   closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
   statSync, type Stats,
 } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type {
   BranchList,
   CompareSummary,
@@ -20,7 +20,7 @@ import {
   type WorkingTreeChange, type WorktreeEntry,
 } from './parse';
 import { discoverRepos, resolveRepo } from './repos';
-import { countChanges, hashOnDiskIfPresent, insideWorktree, resolveWorktree, workingTreeArgs } from './worktree';
+import { countChanges, hashOnDiskIfPresent, pathInWorktree, resolveWorktree, workingTreeArgs } from './worktree';
 
 /** The empty tree: used as `from` when the first selected commit is a root commit. */
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -284,32 +284,6 @@ function readOnDisk(full: string, st: Stats): Buffer | 'tooLarge' | undefined {
   }
 }
 
-/**
- * Checks a worktree-relative path from the extension before git or fs touches it (BAD_PARAMS otherwise):
- * relative, no `..` segment, and inside the worktree by realpath. A path missing on disk (a deleted file, a rename's
- * old side) passes when its nearest existing ancestor is inside. Returns its lstat, or null when missing.
- */
-function checkWorktreePath(worktree: string, rel: string): Stats | null {
-  const bad = () => badParams(`path is not inside the worktree: ${rel}`);
-  if (isAbsolute(rel) || rel.split('/').includes('..')) throw bad();
-  let st: Stats | null = null;
-  try {
-    st = lstatSync(join(worktree, rel));
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw new HostError('GIT_FAILED', `cannot stat ${rel}: ${(e as Error).message}`);
-  }
-  if (st !== null) {
-    // A symlink is followed here, so one pointing outside (or nowhere) is refused.
-    if (!insideWorktree(worktree, rel)) throw bad();
-    return st;
-  }
-  let ancestor = dirname(rel);
-  while (ancestor !== '.' && tryLstat(join(worktree, ancestor)) === null) ancestor = dirname(ancestor);
-  if (!insideWorktree(worktree, ancestor)) throw bad();
-  return null;
-}
-
 function tryLstat(p: string): Stats | null {
   try {
     return lstatSync(p);
@@ -453,7 +427,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
   }
 
   /**
-   * `fromSha` → on-disk diff of `paths` in the worktree (each checked by checkWorktreePath). An untracked file (one
+   * `fromSha` → on-disk diff of `paths` in the worktree (each checked by pathInWorktree). An untracked file (one
    * path, listed by `git ls-files --others --exclude-standard`) is diffed with `--no-index` against /dev/null.
    * The large-diff cache key includes each path's on-disk [size, mtimeMs], so an edit is never served from cache.
    */
@@ -461,7 +435,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     r: Repo, repoId: string, w: WorktreeParams, fromSha: string, paths: string[], untracked: boolean, ws: string[],
   ): Promise<DiffText> {
     const worktree = await openWorktree(r, w);
-    const stats = paths.map((p) => checkWorktreePath(worktree, p));
+    const stats = paths.map((p) => pathInWorktree(worktree, p));
     const gitPath = r.cfg.gitPath;
     const tools = await workingTreeArgs(gitPath, worktree);
     const run = (args: string[], okExitCodes: number[] = []) =>
@@ -489,7 +463,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
   /** On-disk content of `path` in the worktree: a symlink is its link text; missing or not a file is GIT_FAILED. */
   async function worktreeContent(r: Repo, w: WorktreeParams, path: string): Promise<FileContentResult> {
     const worktree = await openWorktree(r, w);
-    const st = checkWorktreePath(worktree, path);
+    const st = pathInWorktree(worktree, path);
     const gone = () => new HostError('GIT_FAILED', `${path} is no longer a file on disk`);
     if (st === null) throw gone();
     let data: Buffer | 'tooLarge' | undefined;

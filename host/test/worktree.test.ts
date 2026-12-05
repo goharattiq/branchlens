@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DIFF_FLAGS, HostError, runGit } from '../src/git';
 import {
-  countChanges, hashOnDisk, hashOnDiskIfPresent, insideWorktree, NO_INDEX_REFRESH_ARGS, noRepoToolsArgs, resolveWorktree, workingTreeArgs,
+  countChanges, hashOnDisk, hashOnDiskIfPresent, insideWorktree, NO_INDEX_REFRESH_ARGS, noRepoToolsArgs, pathInWorktree, resolveWorktree,
+  workingTreeArgs,
 } from '../src/worktree';
 import { createHandlers, untrackedAdditions } from '../src/methods';
 import { saveConfig } from '../src/config';
@@ -300,6 +301,44 @@ describe('insideWorktree', () => {
 
   it('rejects a path that does not exist', () => {
     expect(insideWorktree(root, 'a/missing.txt')).toBe(false);
+  });
+});
+
+describe('pathInWorktree', () => {
+  let root: string;
+  beforeAll(() => {
+    root = tempDir();
+    mkdirSync(join(root, 'a'));
+    writeFileSync(join(root, 'a', 'b.txt'), 'x');
+    symlinkSync('/etc/hosts', join(root, 'a', 'out-link'));
+    symlinkSync('nowhere', join(root, 'dangling'));
+    symlinkSync('/etc', join(root, 'etc-dir'));
+    symlinkSync('missing-dir', join(root, 'dangling-dir'));
+  });
+  const code = (rel: string): string => {
+    try {
+      pathInWorktree(root, rel);
+      return 'ok';
+    } catch (e) {
+      return (e as HostError).code;
+    }
+  };
+
+  it('lstats the leaf: a file, or a symlink pointing outside or nowhere, is inside', () => {
+    expect(pathInWorktree(root, 'a/b.txt')!.isFile()).toBe(true);
+    expect(pathInWorktree(root, 'a/out-link')!.isSymbolicLink()).toBe(true);
+    expect(pathInWorktree(root, 'dangling')!.isSymbolicLink()).toBe(true);
+  });
+
+  it('gives null for a missing path whose nearest existing folder is inside', () => {
+    expect(pathInWorktree(root, 'a/missing.txt')).toBeNull();
+    expect(pathInWorktree(root, 'gone-dir/deeper/x.txt')).toBeNull();
+  });
+
+  it('refuses a parent folder resolving outside, dangling folder links, .. and absolute paths', () => {
+    for (const rel of ['etc-dir/hosts', 'etc-dir/missing', 'dangling-dir/x', '../x', 'a/../../x', '/etc/hosts']) {
+      expect(code(rel)).toBe('BAD_PARAMS');
+    }
   });
 });
 

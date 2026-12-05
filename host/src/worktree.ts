@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, type Stats } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { HostError, runGit } from './git';
 import { parseWorktreeList } from './parse';
@@ -124,18 +124,9 @@ export async function hashOnDisk(gitPath: string, worktree: string, paths: strin
   const fileIdx: number[] = [];
   const linkIdx: number[] = [];
   paths.forEach((p, i) => {
-    // git resolves an absolute path itself, not under the worktree, so it would bypass the checks below.
-    if (isAbsolute(p)) throw new HostError('BAD_PARAMS', `path must be relative to the worktree: ${p}`);
-    let isLink = false;
-    try {
-      isLink = lstatSync(join(worktree, p)).isSymbolicLink();
-    } catch {
-      // missing: falls through to the containment check, which rejects it
-    }
-    // A link's own directory must be inside too, or its text would be read from outside the worktree.
-    if (isLink && insideWorktree(worktree, dirname(p))) linkIdx.push(i);
-    else if (!isLink && insideWorktree(worktree, p)) fileIdx.push(i);
-    else throw new HostError('BAD_PARAMS', `path is not a file inside the worktree: ${p}`);
+    const st = pathInWorktree(worktree, p);
+    if (st === null) throw new HostError('BAD_PARAMS', `path is not a file inside the worktree: ${p}`);
+    (st.isSymbolicLink() ? linkIdx : fileIdx).push(i);
   });
 
   if (linkIdx.length > 0) {
@@ -163,6 +154,39 @@ export async function hashOnDisk(gitPath: string, worktree: string, paths: strin
     }
   }
   return shas;
+}
+
+/**
+ * Containment for a worktree-relative path as git sees it, where a symlink is a file (its link text) and is never
+ * followed: throws HostError('BAD_PARAMS') unless `rel` is relative, has no `..` segment, and its parent folder
+ * resolves (realpath) inside the worktree. The leaf itself is only lstat'ed, so a symlink pointing outside or
+ * nowhere passes. A missing path (a deleted file, a rename's old side) passes when its nearest existing ancestor is
+ * inside. Returns the leaf's lstat, or null when it is missing.
+ */
+export function pathInWorktree(worktree: string, rel: string): Stats | null {
+  const bad = () => new HostError('BAD_PARAMS', `path is not inside the worktree: ${rel}`);
+  // git resolves an absolute path itself, not under the worktree.
+  if (isAbsolute(rel) || rel.split('/').includes('..')) throw bad();
+  let st: Stats | null = null;
+  try {
+    st = lstatSync(join(worktree, rel));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw new HostError('GIT_FAILED', `cannot stat ${rel}: ${(e as Error).message}`);
+  }
+  let parent = dirname(rel);
+  while (parent !== '.' && !existsNoFollow(join(worktree, parent))) parent = dirname(parent);
+  if (!insideWorktree(worktree, parent)) throw bad();
+  return st;
+}
+
+function existsNoFollow(p: string): boolean {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** True when `rel` exists under `worktree` as a file or symlink (lstat: links are not followed). */

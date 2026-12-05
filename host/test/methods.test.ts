@@ -807,6 +807,15 @@ describe('compareSummary: worktree', () => {
     expect(link).toMatchObject({ status: 'A', uncommitted: 'untracked', additions: 1, deletions: 0, newBlob: linkBlob });
   });
 
+  it('diffs and reads a symlink pointing outside as its link text, never the target', async () => {
+    const wt2 = { repo: wRepoId, worktreePath: wt, compare: 'feature' };
+    const d = (await wh.fileDiff({ ...wt2, from: featureSha, to: 'WORKTREE', path: 'outside-link', untracked: true })) as FileDiffResult;
+    if (d.kind !== 'diff') throw new Error('expected diff');
+    expect(d.text).toContain('new file mode 120000');
+    expect(d.text.split('\n').filter((l) => /^[+-](?![+-])/.test(l))).toEqual(['+/etc/hosts']);
+    expect(await wh.fileContent({ ...wt2, rev: 'WORKTREE', path: 'outside-link' })).toEqual({ text: '/etc/hosts' });
+  });
+
   it('accepts a detached worktree compared by its full sha', async () => {
     writeFileSync(join(det, 'untouched.txt'), 'untouched.txt\ndetached\n');
     const d = (await call({ compare: featureSha, worktreePath: det })) as CompareSummary;
@@ -850,6 +859,7 @@ describe('worktree files', () => {
   let baseSha: string; // the merge base with develop
   let featureSha: string;
   const SPACE_QUOTED = '"b/dir with space/we[ird] \\303\\274.txt"'; // how git writes SPACE_FILE in a header
+  const SECRET = 'TOP-SECRET-BYTES'; // content of files outside the worktree: must never be returned
   const onDisk = (rel: string, text: string | Buffer) => {
     mkdirSync(dirname(join(wt, rel)), { recursive: true });
     writeFileSync(join(wt, rel), text);
@@ -885,6 +895,7 @@ describe('worktree files', () => {
     wh = createHandlers({ configFile: cfg });
 
     for (const f of ['mod.txt', 'gone.txt', 'old.txt', 'big.txt']) wRepo.write(f, `${f}\n`);
+    symlinkSync('mod.txt', join(wRepo.dir, 'tlink')); // tracked symlink, repointed outside on disk below
     baseSha = wRepo.commit('base');
     wt = join(wWork, 'feature-wt');
     wRepo.git('worktree', 'add', '-q', '-b', 'feature', wt, baseSha);
@@ -901,10 +912,16 @@ describe('worktree files', () => {
     onDisk('bin.dat', Buffer.from([0x61, 0x00, 0x62]));
     onDisk('huge.txt', 'h'.repeat(950_000) + '\n');
     onDisk('adir/inner.txt', 'inner\n');
-    writeFileSync(join(wWork, 'secret.txt'), 'secret\n'); // outside the worktree
-    writeFileSync(join(wWork, 'x'), 'outside\n'); // `../x` from the worktree
+    writeFileSync(join(wWork, 'secret.txt'), `${SECRET}\n`); // outside the worktree
+    writeFileSync(join(wWork, 'x'), `${SECRET}\n`); // `../x` from the worktree
+    mkdirSync(join(wWork, 'outside-dir'));
+    writeFileSync(join(wWork, 'outside-dir', 'f.txt'), `${SECRET}\n`);
     symlinkSync(join(wWork, 'secret.txt'), join(wt, 'out'));
     symlinkSync('mod.txt', join(wt, 'in-link'));
+    symlinkSync('nowhere.txt', join(wt, 'dangling'));
+    symlinkSync(join(wWork, 'outside-dir'), join(wt, 'outdir')); // a folder pointing outside
+    rmSync(join(wt, 'tlink'));
+    symlinkSync(join(wWork, 'secret.txt'), join(wt, 'tlink'));
   });
   afterAll(() => {
     rmSync(wRepo.dir, { recursive: true, force: true });
@@ -934,6 +951,17 @@ describe('worktree files', () => {
       const t = await text({ path: 'in-link', untracked: true });
       expect(t).toContain('new file mode 120000');
       expect(t).toContain('+++ b/in-link\n@@ -0,0 +1 @@\n+mod.txt\n');
+    });
+
+    it('diffs symlinks pointing outside or nowhere as their link text, never the target (tracked and untracked)', async () => {
+      const added = (t: string) => t.split('\n').filter((l) => /^[+-](?![+-])/.test(l));
+      const out = await text({ path: 'out', untracked: true });
+      expect(added(out)).toEqual([`+${join(wWork, 'secret.txt')}`]);
+      expect(await text({ path: 'dangling', untracked: true })).toContain('new file mode 120000');
+      expect(added(await text({ path: 'dangling', untracked: true }))).toEqual(['+nowhere.txt']);
+      const tracked = await text({ from: featureSha, path: 'tlink' });
+      expect(added(tracked)).toEqual(['-mod.txt', `+${join(wWork, 'secret.txt')}`]);
+      for (const t of [out, tracked]) expect(t).not.toContain(SECRET);
     });
 
     it('shows a tracked file deleted on disk as deleted', async () => {
@@ -970,7 +998,7 @@ describe('worktree files', () => {
 
     it('rejects paths outside the worktree, and untracked: true for paths git does not list as untracked', async () => {
       for (const untracked of [false, true]) {
-        for (const path of ['../x', 'out', 'adir/../../x']) {
+        for (const path of ['../x', 'outdir/f.txt', 'adir/../../x']) {
           expect(await code(diff({ path, untracked }))).toBe('BAD_PARAMS');
         }
       }
@@ -995,8 +1023,14 @@ describe('worktree files', () => {
       expect(await content({ path: 'in-link' })).toEqual({ text: 'mod.txt' });
     });
 
-    it('rejects a symlink pointing outside, .. escapes and absolute paths', async () => {
-      for (const path of ['out', '../x', 'adir/../../x', join(wWork, 'secret.txt')]) {
+    it('returns a symlink pointing outside or nowhere as its link text, never reading the target', async () => {
+      expect(await content({ path: 'out' })).toEqual({ text: join(wWork, 'secret.txt') });
+      expect(await content({ path: 'tlink' })).toEqual({ text: join(wWork, 'secret.txt') });
+      expect(await content({ path: 'dangling' })).toEqual({ text: 'nowhere.txt' });
+    });
+
+    it('rejects a path through a folder pointing outside, .. escapes and absolute paths', async () => {
+      for (const path of ['outdir/f.txt', '../x', 'adir/../../x', join(wWork, 'secret.txt')]) {
         expect(await code(content({ path }))).toBe('BAD_PARAMS');
       }
     });
