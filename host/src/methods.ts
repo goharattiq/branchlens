@@ -278,8 +278,9 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     const attempt = async <T>(fn: () => Promise<T>): Promise<T | null> => {
       try {
         return await fn();
-      } catch {
-        return null;
+      } catch (err) {
+        if (err instanceof HostError) return null; // git failed or timed out: this field is unknown
+        throw err; // anything else is a bug, not a broken worktree
       }
     };
     const lastCommitTime = head === null ? null : await attempt(async () => {

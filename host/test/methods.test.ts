@@ -564,6 +564,13 @@ describe('listWorktrees', () => {
     wtRepo.git('worktree', 'add', '-q', '-b', 'gone', gonePath, base);
     goneHead = base;
     rmSync(gonePath, { recursive: true, force: true });
+    // Sort fixtures: git lists these two before `feature-wt` (by folder name) although one is newer and one is unknown.
+    const newestPath = join(wtWork, 'aaa-newest');
+    wtRepo.git('worktree', 'add', '-q', '-b', 'newest', newestPath, base);
+    writeFileSync(join(newestPath, 'n.txt'), 'n\n');
+    execFileSync('git', ['add', '-A'], { cwd: newestPath, env: later });
+    execFileSync('git', ['commit', '-q', '-m', 'n'], { cwd: newestPath, env: { ...later, GIT_COMMITTER_DATE: '2031-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2031-01-01T00:00:00Z' } });
+    wtRepo.git('worktree', 'add', '-q', '--orphan', '-b', 'unborn', join(wtWork, 'bbb-unborn')); // unborn branch: head null
   });
   afterAll(() => {
     rmSync(wtRepo.dir, { recursive: true, force: true });
@@ -572,15 +579,18 @@ describe('listWorktrees', () => {
 
   const list = (params: object = {}) => wh.listWorktrees({ repo: wtRepoId, ...params }) as Promise<Worktree[]>;
 
-  it('lists the main copy first, then the rest by last commit time, newest first', async () => {
+  it('lists the main copy first, then by last commit time newest first, unknown times last', async () => {
     const wts = await list({ base: 'develop' });
-    expect(wts).toHaveLength(3);
+    expect(wts).toHaveLength(5);
     expect(wts[0].isMain).toBe(true);
     expect(realpathSync(wts[0].path)).toBe(realpathSync(wtRepo.dir));
-    expect(wts[0].branch).toBe('develop');
     expect(wts.slice(1).every((w) => !w.isMain)).toBe(true);
-    // feature's commits are dated 2030, newer than main's, yet main stays first
-    expect(wts.map((w) => w.branch)).toEqual(['develop', 'feature', 'gone']);
+    // git lists linked worktrees by folder name: aaa-newest, bbb-unborn, feature-wt, gone-wt. Time order differs:
+    // aaa-newest (2031), feature (2030), gone (base commit, older), then bbb-unborn (no commits: null time).
+    expect(wts.map((w) => w.branch)).toEqual(['develop', 'newest', 'feature', 'gone', 'unborn']);
+    expect(wts[4]).toMatchObject({ head: null, lastCommitTime: null, ahead: null, behind: null });
+    const times = wts.slice(1, 4).map((w) => w.lastCommitTime!);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
   });
 
   it('reports ahead/behind, changed files and commit time for a linked worktree', async () => {
@@ -623,6 +633,28 @@ describe('listWorktrees', () => {
   it('rejects a bad base with BAD_REF', async () => {
     expect(await code(list({ base: 'no-such-branch' }))).toBe('BAD_REF');
     expect(await code(list({ base: '--output=x' }))).toBe('BAD_REF');
+  });
+
+  it('gives null ahead/behind when the histories are unrelated', async () => {
+    const orphan = join(wtWork, 'orphan-wt');
+    wtRepo.git('worktree', 'add', '-q', '--detach', orphan, 'develop');
+    const run = (...args: string[]) => execFileSync('git', args, { cwd: orphan, env: fixtureEnv(), stdio: 'ignore' });
+    try {
+      run('checkout', '-q', '--orphan', 'unrelated');
+      run('rm', '-rfq', '.');
+      writeFileSync(join(orphan, 'o.txt'), 'o\n');
+      run('add', '-A');
+      run('commit', '-q', '-m', 'orphan root');
+      const o = (await list({ base: 'develop' })).find((w) => w.branch === 'unrelated')!;
+      expect(o.head).toMatch(/^[0-9a-f]{40}$/);
+      expect(o.lastCommitTime).toEqual(expect.any(Number));
+      expect(o.ahead).toBeNull();
+      expect(o.behind).toBeNull();
+      expect(o.changedFiles).toBe(0);
+    } finally {
+      wtRepo.git('worktree', 'remove', '--force', orphan);
+      wtRepo.git('branch', '-q', '-D', 'unrelated');
+    }
   });
 
   it('shows a detached worktree with no branch', async () => {
