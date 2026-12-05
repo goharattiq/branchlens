@@ -89,8 +89,9 @@ const TABS: ReadonlyArray<{ id: UrlState['tab']; label: string; icon: IconName; 
 ];
 
 /** The button beside the repo picker, and the list of working copies it opens. */
-function WorktreesButton({ count, worktrees, error, base, onOpen }: {
+function WorktreesButton({ count, repoId, worktrees, error, base, onOpen }: {
   count: number;
+  repoId: string;
   worktrees: Worktree[] | null;
   error: string | null;
   base?: string;
@@ -110,7 +111,7 @@ function WorktreesButton({ count, worktrees, error, base, onOpen }: {
       </button>
       {open && (
         <Popover anchor={button} align="start" onClose={() => setOpen(false)} label="Worktrees" className="notes-panel worktrees-panel">
-          <WorktreesPanel worktrees={worktrees} error={error} base={base} onOpen={onOpen} onClose={() => setOpen(false)} />
+          <WorktreesPanel worktrees={worktrees} repoId={repoId} error={error} base={base} onOpen={onOpen} onClose={() => setOpen(false)} />
         </Popover>
       )}
     </>
@@ -149,7 +150,7 @@ export function Header(p: HeaderProps) {
         />
         {p.worktreesSupported && worktreeCount > 0 && (
           <WorktreesButton
-            count={worktreeCount} worktrees={p.worktrees ?? null} error={p.worktreesError ?? null}
+            count={worktreeCount} repoId={p.repoId ?? ''} worktrees={p.worktrees ?? null} error={p.worktreesError ?? null}
             base={p.base} onOpen={openWorktree}
           />
         )}

@@ -1,7 +1,9 @@
 import type { Worktree } from '../../../shared/types';
 import { editorFolderUrl, editorLabel } from '../lib/editor';
+import { openTab } from '../lib/openTab';
 import { usePrefs } from '../lib/prefs';
 import { relativeTime } from '../lib/time';
+import { encodeUrlState } from '../lib/urlState';
 import { CopyButton } from '../ui/CopyButton';
 import { Icon } from '../ui/Icon';
 import { tip } from '../ui/Tooltip';
@@ -9,6 +11,8 @@ import { tip } from '../ui/Tooltip';
 export interface WorktreesPanelProps {
   /** Null until the list has loaded. */
   worktrees: Worktree[] | null;
+  /** The repo being reviewed, carried into a review opened in a new tab. */
+  repoId: string;
   error: string | null;
   /** The base the ahead/behind counts are measured against. */
   base?: string;
@@ -18,6 +22,9 @@ export interface WorktreesPanelProps {
 }
 
 const PRUNE_COMMAND = 'git worktree prune';
+
+/** The command that removes a worktree, for the user to run: the path is single-quoted for a POSIX shell. */
+export const removeCommand = (path: string) => `git worktree remove '${path.replace(/'/g, `'\\''`)}'`;
 
 /** What the row is called: its branch, or "(detached)". */
 const nameOf = (w: Worktree) => w.branch ?? '(detached)';
@@ -71,10 +78,15 @@ function Summary({ w }: { w: Worktree }) {
  * can't be opened, and offer the `git worktree prune` command to copy instead (BranchLens never runs it).
  * The popover around it belongs to the header.
  */
-export function WorktreesPanel({ worktrees, error, base, onOpen, onClose }: WorktreesPanelProps) {
+export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose }: WorktreesPanelProps) {
   const { prefs } = usePrefs();
   const editorName = editorLabel(prefs.editor);
   const open = (w: Worktree) => { onOpen(w); onClose(); };
+  /** The same review, in a tab of its own; the panel stays open for the next one. */
+  const openInTab = (w: Worktree) => {
+    const query = encodeUrlState({ repo: repoId, base, compare: w.branch ?? w.head ?? undefined, tab: 'files' });
+    openTab(`${location.origin}${location.pathname}?${query}`);
+  };
 
   return (
     <>
@@ -98,10 +110,18 @@ export function WorktreesPanel({ worktrees, error, base, onOpen, onClose }: Work
                 ) : (
                   <button
                     type="button" className="worktree-main" aria-label={`Review ${labelOf(w)}`}
-                    onClick={() => open(w)}
+                    onClick={(e) => (e.ctrlKey || e.metaKey ? openInTab(w) : open(w))}
+                    onAuxClick={(e) => { if (e.button === 1) openInTab(w); }}
                   ><Summary w={w} /></button>
                 )}
                 <span className="worktree-actions">
+                  {!gone && target && (
+                    <button
+                      type="button" aria-label="Open review in new tab"
+                      {...tip('Open review in new tab', { dir: 'sw', className: 'icon-only' })}
+                      onClick={() => openInTab(w)}
+                    ><Icon name="linkExternal" /></button>
+                  )}
                   {editorHref && (
                     <a
                       href={editorHref} aria-label={`Open ${labelOf(w)} in ${editorName}`}
@@ -109,6 +129,9 @@ export function WorktreesPanel({ worktrees, error, base, onOpen, onClose }: Work
                     ><Icon name="linkExternal" /></a>
                   )}
                   <CopyButton text={w.path} label={`Copy path of ${labelOf(w)}`} className="icon-only" />
+                  {!gone && !w.isMain && (
+                    <CopyButton text={removeCommand(w.path)} label="Copy remove command" className="icon-only" icon="trash" />
+                  )}
                   {gone && (
                     <CopyButton text={PRUNE_COMMAND} label={`Copy ${PRUNE_COMMAND}`} className="button">
                       Copy <code>{PRUNE_COMMAND}</code>

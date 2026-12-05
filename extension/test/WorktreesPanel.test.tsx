@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Worktree } from '../../shared/types';
-import { WorktreesPanel } from '../src/review/WorktreesPanel';
+import { WorktreesPanel, removeCommand } from '../src/review/WorktreesPanel';
 import { supportsWorktrees } from '../src/lib/helperInfo';
 import { editorFolderUrl } from '../src/lib/editor';
+import { decodeUrlState } from '../src/lib/urlState';
 
 const NOW = Math.floor(Date.now() / 1000);
 
@@ -21,9 +22,12 @@ const missing = wt({
 });
 
 let data: Record<string, unknown>;
+let create: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   data = {};
+  create = vi.fn();
   (globalThis as any).chrome = {
+    tabs: { create },
     storage: {
       local: {
         get: async (key: string) => (key in data ? { [key]: structuredClone(data[key]) } : {}),
@@ -45,7 +49,7 @@ afterEach(cleanup);
 const renderPanel = (worktrees: Worktree[] | null, extra: Partial<React.ComponentProps<typeof WorktreesPanel>> = {}) => {
   const onOpen = vi.fn();
   const onClose = vi.fn();
-  render(<WorktreesPanel worktrees={worktrees} error={null} base="main" onOpen={onOpen} onClose={onClose} {...extra} />);
+  render(<WorktreesPanel worktrees={worktrees} error={null} repoId="/p/alpha/.git" base="main" onOpen={onOpen} onClose={onClose} {...extra} />);
   return { onOpen, onClose };
 };
 
@@ -127,6 +131,74 @@ describe('WorktreesPanel actions', () => {
     data.prefs = { editor: 'none' };
     renderPanel([feature]);
     await waitFor(() => expect(screen.queryByRole('link')).toBeNull());
+  });
+});
+
+const createdState = () => decodeUrlState(new URL(create.mock.calls[0][0].url).search);
+
+describe('removeCommand', () => {
+  it('single-quotes the path, escaping embedded quotes', () => {
+    expect(removeCommand('/a/b')).toBe("git worktree remove '/a/b'");
+    expect(removeCommand("/a/it's")).toBe("git worktree remove '/a/it'\\''s'");
+  });
+});
+
+describe('WorktreesPanel new tab and remove command', () => {
+  it('copies the remove command of a linked row only', async () => {
+    renderPanel([main, wt({ path: "/w/it's" }), missing]);
+    const rows = screen.getAllByRole('listitem');
+    expect(within(rows[0]).queryByRole('button', { name: 'Copy remove command' })).toBeNull();
+    expect(within(rows[2]).queryByRole('button', { name: 'Copy remove command' })).toBeNull();
+    expect(within(rows[2]).getByRole('button', { name: 'Copy git worktree prune' })).toBeTruthy();
+    const { user, write } = setupUser();
+    await user.click(within(rows[1]).getByRole('button', { name: 'Copy remove command' }));
+    expect(write).toHaveBeenCalledWith("git worktree remove '/w/it'\\''s'");
+  });
+
+  it('opens the review in a new tab with repo, base, compare and the files tab, leaving the panel open', async () => {
+    const { onOpen, onClose } = renderPanel([main, feature]);
+    await userEvent.setup().click(within(screen.getAllByRole('listitem')[1]).getByRole('button', { name: 'Open review in new tab' }));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(createdState()).toEqual({ repo: '/p/alpha/.git', base: 'main', compare: 'feat/tooltips', tab: 'files' });
+    expect(new URL(create.mock.calls[0][0].url).pathname).toBe(location.pathname);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('uses the head sha for a detached row, and offers no new tab for a missing one', async () => {
+    renderPanel([detached, missing]);
+    const rows = screen.getAllByRole('listitem');
+    expect(within(rows[1]).queryByRole('button', { name: 'Open review in new tab' })).toBeNull();
+    await userEvent.setup().click(within(rows[0]).getByRole('button', { name: 'Open review in new tab' }));
+    expect(createdState().compare).toBe('d'.repeat(40));
+  });
+
+  it.each([['ctrl', '{Control>}'], ['meta', '{Meta>}']])('%s-click on the row opens a new tab instead', async (_n, key) => {
+    const { onOpen, onClose } = renderPanel([feature]);
+    const user = userEvent.setup();
+    await user.keyboard(key);
+    await user.click(screen.getByRole('button', { name: 'Review feat/tooltips' }));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(createdState().compare).toBe('feat/tooltips');
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a middle click on the row opens a new tab', () => {
+    const { onOpen } = renderPanel([feature]);
+    fireEvent(screen.getByRole('button', { name: 'Review feat/tooltips' }), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(createdState().compare).toBe('feat/tooltips');
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('falls back to window.open when there is no tabs API', async () => {
+    delete (globalThis as any).chrome.tabs;
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    renderPanel([feature]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open review in new tab' }));
+    expect(open).toHaveBeenCalledTimes(1);
+    open.mockRestore();
   });
 });
 

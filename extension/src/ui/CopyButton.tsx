@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { tip } from './Tooltip';
 
 const COPIED_MS = 1500;
@@ -10,10 +10,12 @@ const COPIED_MS = 1500;
  * With no children it is the bare icon button used on diff card headers; pass children (and a
  * `className` such as `button`) for a labelled one, which says "Copied" while the tick is up.
  */
-export function CopyButton({ text, label, className, children }: {
+export function CopyButton({ text, label, className, icon = 'copy', children }: {
   text: string;
   label: string;
   className?: string;
+  /** The glyph on the bare button, when "copy" would be mistaken for another copy button beside it. */
+  icon?: IconName;
   children?: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
@@ -39,7 +41,7 @@ export function CopyButton({ text, label, className, children }: {
       onClick={() => void copy()}
     >
       {children === undefined
-        ? <Icon name={copied ? 'check' : 'copy'} />
+        ? <Icon name={copied ? 'check' : icon} />
         : copied ? <><Icon name="check" />Copied</> : children}
     </button>
   );
