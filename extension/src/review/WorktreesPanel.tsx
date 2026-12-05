@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { Worktree } from '../../../shared/types';
 import { editorFolderUrl, editorLabel } from '../lib/editor';
 import { openTab } from '../lib/openTab';
@@ -30,7 +31,8 @@ export const removeCommand = (path: string) => `git worktree remove '${path.repl
 const nameOf = (w: Worktree) => w.branch ?? '(detached)';
 
 /** A name that tells rows apart for assistive tech: detached rows all read "(detached)", so add the sha. */
-const labelOf = (w: Worktree) => (w.branch ?? `(detached ${w.head ? w.head.slice(0, 7) : w.path})`);
+const detachedRef = (w: Worktree) => (w.head ? w.head.slice(0, 7) : w.path);
+const labelOf = (w: Worktree) => (w.branch ?? `(detached ${detachedRef(w)})`);
 
 /** A folder that can't be reviewed: git or the disk says it is gone. */
 const isGone = (w: Worktree) => w.missing || w.prunable;
@@ -58,11 +60,15 @@ function Stats({ w }: { w: Worktree }) {
   );
 }
 
-function Summary({ w }: { w: Worktree }) {
+function Summary({ w, nameId }: { w: Worktree; nameId: string }) {
   const gone = isGone(w);
   return (
     <>
-      <span className="worktree-name" data-detached={w.branch === null || undefined}>{nameOf(w)}</span>
+      <span id={nameId} className="worktree-name" data-detached={w.branch === null || undefined}>
+        {nameOf(w)}
+        {/* Detached rows all read "(detached)": the sha (or path) tells them apart for assistive tech. */}
+        {w.branch === null && <span className="sr-only">{` ${detachedRef(w)}`}</span>}
+      </span>
       <span className="worktree-path" title={w.path}>{w.path}</span>
       <span className="worktree-meta">
         <Warnings w={w} />
@@ -81,6 +87,7 @@ function Summary({ w }: { w: Worktree }) {
 export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose }: WorktreesPanelProps) {
   const { prefs } = usePrefs();
   const editorName = editorLabel(prefs.editor);
+  const idBase = useId();
   const open = (w: Worktree) => { onOpen(w); onClose(); };
   /** The same review, in a tab of its own; the panel stays open for the next one. */
   const openInTab = (w: Worktree) => {
@@ -99,28 +106,29 @@ export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose
       {worktrees !== null && worktrees.length === 0 && !error && <p className="notes-empty muted">No worktrees.</p>}
       {worktrees !== null && worktrees.length > 0 && (
         <ul className="notes-list worktrees-list">
-          {worktrees.map((w) => {
+          {worktrees.map((w, i) => {
+            const nameId = `${idBase}-${i}`;
             const target = w.branch ?? w.head;
             const gone = isGone(w);
             const editorHref = gone ? null : editorFolderUrl(prefs.editor, w.path, prefs.editorTemplate);
             return (
               <li key={w.path} className={`worktree-row${gone ? ' is-gone' : ''}`}>
                 {gone || !target ? (
-                  <div className="worktree-main"><Summary w={w} /></div>
+                  <div className="worktree-main"><Summary w={w} nameId={nameId} /></div>
                 ) : (
                   <button
                     type="button" className="worktree-main" aria-label={`Review ${labelOf(w)}`}
                     onClick={(e) => (e.ctrlKey || e.metaKey ? openInTab(w) : open(w))}
                     onAuxClick={(e) => { if (e.button === 1) openInTab(w); }}
-                  ><Summary w={w} /></button>
+                  ><Summary w={w} nameId={nameId} /></button>
                 )}
                 <span className="worktree-actions">
                   {!gone && target && (
                     <button
-                      type="button" aria-label="Open review in new tab"
+                      type="button" aria-label="Open review in new tab" aria-describedby={nameId}
                       {...tip('Open review in new tab', { dir: 'sw', className: 'icon-only' })}
                       onClick={() => openInTab(w)}
-                    ><Icon name="linkExternal" /></button>
+                    ><Icon name="plus" /></button>
                   )}
                   {editorHref && (
                     <a
@@ -130,7 +138,7 @@ export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose
                   )}
                   <CopyButton text={w.path} label={`Copy path of ${labelOf(w)}`} className="icon-only" />
                   {!gone && !w.isMain && (
-                    <CopyButton text={removeCommand(w.path)} label="Copy remove command" className="icon-only" icon="trash" />
+                    <CopyButton text={removeCommand(w.path)} label="Copy remove command" className="icon-only" describedBy={nameId} />
                   )}
                   {gone && (
                     <CopyButton text={PRUNE_COMMAND} label={`Copy ${PRUNE_COMMAND}`} className="button">

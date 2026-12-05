@@ -192,6 +192,17 @@ describe('WorktreesPanel new tab and remove command', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('describes both new buttons with their row, so identical names can be told apart', () => {
+    renderPanel([feature, detached]);
+    const described = (row: HTMLElement, name: string) =>
+      document.getElementById(within(row).getByRole('button', { name }).getAttribute('aria-describedby') ?? '')?.textContent;
+    const [a, b] = screen.getAllByRole('listitem');
+    expect(described(a, 'Open review in new tab')).toBe('feat/tooltips');
+    expect(described(a, 'Copy remove command')).toBe('feat/tooltips');
+    expect(described(b, 'Open review in new tab')).toBe('(detached) ddddddd');
+    expect(described(b, 'Copy remove command')).toBe('(detached) ddddddd');
+  });
+
   it('falls back to window.open when there is no tabs API', async () => {
     delete (globalThis as any).chrome.tabs;
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
