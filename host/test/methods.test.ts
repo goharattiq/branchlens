@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHandlers, EMPTY_TREE, parseGitVersion, validateRef, versionAtLeast } from '../src/methods';
@@ -813,6 +813,24 @@ describe('compareSummary: worktree', () => {
     expect(d.worktreePath).toBe(realpathSync(det));
     expect(byPath(d).get('untouched.txt')).toMatchObject({ uncommitted: 'modified', additions: 1 });
     expect(byPath(d).get('rev.txt')).not.toHaveProperty('uncommitted');
+  });
+
+  it('survives files vanishing between listing and hashing: untracked ones drop out, tracked ones read as deleted', async () => {
+    const raceWt = join(wWork, 'race-wt');
+    wRepo.git('worktree', 'add', '-q', '--detach', raceWt, featureSha);
+    writeFileSync(join(raceWt, 'rev.txt'), 'rev.txt\nbranch\nedited\n');
+    writeFileSync(join(raceWt, 'race-new.txt'), 'n\n');
+    const script = join(wWork, 'racing-git.sh');
+    const victims = ['rev.txt', 'race-new.txt'].map((f) => `'${join(raceWt, f)}'`).join(' ');
+    writeFileSync(script, `#!/bin/sh\nfor a; do [ "$a" = hash-object ] && rm -f ${victims}; done\nexec git "$@"\n`);
+    chmodSync(script, 0o755);
+    const cfg = join(wWork, 'racing-config.json');
+    saveConfig(cfg, { roots: [realpathSync(wRepo.dir)], gitPath: script });
+    const racing = createHandlers({ configFile: cfg });
+    const r = (await racing.compareSummary({ repo: wRepoId, base: 'develop', compare: featureSha, worktreePath: raceWt })) as CompareSummary;
+    const f = byPath(r);
+    expect(f.has('race-new.txt')).toBe(false);
+    expect(f.get('rev.txt')).toMatchObject({ uncommitted: 'modified', newBlob: ZERO });
   });
 
   it('rejects a worktree that does not have the compare ref checked out, or is not a worktree', async () => {

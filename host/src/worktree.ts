@@ -165,6 +165,37 @@ export async function hashOnDisk(gitPath: string, worktree: string, paths: strin
   return shas;
 }
 
+/** True when `rel` exists under `worktree` as a file or symlink (lstat: links are not followed). */
+function presentOnDisk(worktree: string, rel: string): boolean {
+  try {
+    const st = lstatSync(join(worktree, rel));
+    return st.isFile() || st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * hashOnDisk for paths that may vanish while the call runs (a worktree being edited): a path that is missing, or no
+ * longer a file or symlink, gives null instead of failing the call. If hashing fails and a path has vanished since it
+ * was checked, it retries once without it. Other failures, such as a path escaping the worktree, still throw.
+ */
+export async function hashOnDiskIfPresent(gitPath: string, worktree: string, paths: string[]): Promise<Array<string | null>> {
+  for (let attempt = 0; ; attempt++) {
+    const present = paths.filter((p) => presentOnDisk(worktree, p));
+    try {
+      const shas = await hashOnDisk(gitPath, worktree, present);
+      const byPath = new Map(present.map((p, i) => [p, shas[i]]));
+      return paths.map((p) => byPath.get(p) ?? null);
+    } catch (e) {
+      const vanished = present.some((p) => !presentOnDisk(worktree, p));
+      if (attempt === 0 && vanished) continue;
+      if (e instanceof HostError) throw e;
+      throw new HostError('GIT_FAILED', `cannot hash worktree files: ${(e as Error).message}`);
+    }
+  }
+}
+
 /** The repo's object hash (`sha1` or `sha256`), as a node:crypto algorithm name. */
 async function objectFormat(gitPath: string, cwd: string): Promise<'sha1' | 'sha256'> {
   const { stdout } = await runGit({ gitPath, cwd, args: ['rev-parse', '--show-object-format'] });

@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DIFF_FLAGS, HostError, runGit } from '../src/git';
 import {
-  countChanges, hashOnDisk, insideWorktree, NO_INDEX_REFRESH_ARGS, noRepoToolsArgs, resolveWorktree, workingTreeArgs,
+  countChanges, hashOnDisk, hashOnDiskIfPresent, insideWorktree, NO_INDEX_REFRESH_ARGS, noRepoToolsArgs, resolveWorktree, workingTreeArgs,
 } from '../src/worktree';
-import { createHandlers } from '../src/methods';
+import { createHandlers, untrackedAdditions } from '../src/methods';
 import { saveConfig } from '../src/config';
 import { fixtureEnv, makeRepo, type TestRepo } from './fixture';
 import type { CompareSummary } from '../../shared/types';
@@ -201,6 +201,69 @@ describe('hashOnDisk', () => {
   it('returns [] for no paths', async () => {
     const repo = await repoWithCleanup();
     expect(await hashOnDisk('git', repo.dir, [])).toEqual([]);
+  });
+});
+
+/** A git wrapper that deletes `victims` just before running `git hash-object`: a file vanishing mid-call. */
+function racingGit(victims: string[]): string {
+  const script = join(tempDir(), 'racing-git.sh');
+  const rm = victims.map((v) => `'${v}'`).join(' ');
+  writeFileSync(script, `#!/bin/sh\nfor a; do [ "$a" = hash-object ] && rm -f ${rm}; done\nexec git "$@"\n`);
+  chmodSync(script, 0o755);
+  return script;
+}
+
+describe('hashOnDiskIfPresent', () => {
+  it('gives null for missing paths and non-files, and the hash-object blob for the rest', async () => {
+    const repo = await repoWithCleanup();
+    repo.write('a.txt', 'a\n');
+    repo.commit('init');
+    mkdirSync(join(repo.dir, 'dir'));
+    const shas = await hashOnDiskIfPresent('git', repo.dir, ['missing.txt', 'a.txt', 'dir']);
+    expect(shas).toEqual([null, repo.git('hash-object', '--no-filters', 'a.txt').trim(), null]);
+  });
+
+  it('gives null for a file deleted while git hash-object runs, instead of failing', async () => {
+    const repo = await repoWithCleanup();
+    repo.write('a.txt', 'a\n');
+    repo.write('gone.txt', 'g\n');
+    repo.commit('init');
+    const expected = repo.git('hash-object', '--no-filters', 'a.txt').trim();
+    const shas = await hashOnDiskIfPresent(racingGit([join(repo.dir, 'gone.txt')]), repo.dir, ['a.txt', 'gone.txt']);
+    expect(shas).toEqual([expected, null]);
+  });
+
+  it('still refuses a path that escapes the worktree', async () => {
+    const repo = await repoWithCleanup();
+    repo.commit('init');
+    const outside = tempDir();
+    writeFileSync(join(outside, 'secret.txt'), 's\n');
+    symlinkSync(outside, join(repo.dir, 'out'));
+    await rejectsBadParams(hashOnDiskIfPresent('git', repo.dir, ['out/secret.txt']));
+  });
+});
+
+describe('untrackedAdditions', () => {
+  it('reports a file that vanished or was swapped after it was listed as gone (undefined), never throwing', async () => {
+    const dir = tempDir();
+    const file = join(dir, 'f.txt');
+    const listed = () => {
+      writeFileSync(file, 'a\nb\n');
+      return lstatSync(file);
+    };
+    expect(untrackedAdditions(file, listed())).toBe(2);
+    let st = listed();
+    rmSync(file);
+    expect(untrackedAdditions(file, st)).toBeUndefined(); // deleted
+    st = listed();
+    rmSync(file);
+    symlinkSync('/etc/hosts', file);
+    expect(untrackedAdditions(file, st)).toBeUndefined(); // swapped for a symlink: not followed
+    rmSync(file);
+    st = listed();
+    rmSync(file);
+    mkdirSync(file);
+    expect(untrackedAdditions(file, st)).toBeUndefined(); // swapped for a directory
   });
 });
 

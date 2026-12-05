@@ -20,7 +20,7 @@ import {
   type WorkingTreeChange, type WorktreeEntry,
 } from './parse';
 import { discoverRepos, resolveRepo } from './repos';
-import { countChanges, hashOnDisk, resolveWorktree, workingTreeArgs } from './worktree';
+import { countChanges, hashOnDiskIfPresent, resolveWorktree, workingTreeArgs } from './worktree';
 
 /** The empty tree: used as `from` when the first selected commit is a root commit. */
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -219,18 +219,33 @@ function countLines(buf: Buffer): number {
   return buf.length > 0 && buf[buf.length - 1] !== 0x0a ? n + 1 : n;
 }
 
+/** fs errors meaning the path vanished or changed type since it was listed. */
+const GONE_CODES = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EINVAL', 'EISDIR']);
+
 /**
- * Added-line count of an untracked file, or null when it is binary (NUL in the first BINARY_SNIFF_BYTES) or over
- * TOO_LARGE_BYTES. A symlink counts its link text and is never read through; a large file is never read whole.
+ * Added-line count of an untracked file (`st` = its lstat when listed), or null when it is binary (NUL in the first
+ * BINARY_SNIFF_BYTES) or over TOO_LARGE_BYTES. A symlink counts its link text and is never read through; a large
+ * file is never read whole. `undefined` when the file vanished or changed type since `st` (the caller drops it).
+ * Any other fs failure is a HostError.
  */
-function untrackedAdditions(full: string, st: Stats): number | null {
+export function untrackedAdditions(full: string, st: Stats): number | null | undefined {
+  try {
+    return readUntrackedAdditions(full, st);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== undefined && GONE_CODES.has(code)) return undefined;
+    throw new HostError('GIT_FAILED', `cannot read ${full}: ${(e as Error).message}`);
+  }
+}
+
+function readUntrackedAdditions(full: string, st: Stats): number | null | undefined {
   if (st.isSymbolicLink()) return countLines(readlinkSync(full, { encoding: 'buffer' }));
-  if (st.size > TOO_LARGE_BYTES) return null;
-  // O_NOFOLLOW: a file swapped for a symlink since lstat is refused rather than followed.
+  if (st.size > TOO_LARGE_BYTES) return lstatSync(full).isFile() ? null : undefined;
+  // O_NOFOLLOW: a file swapped for a symlink since lstat is refused (ELOOP) rather than followed.
   const fd = openSync(full, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   try {
     const fst = fstatSync(fd);
-    if (!fst.isFile()) return null;
+    if (!fst.isFile()) return undefined;
     const buf = Buffer.alloc(Math.min(fst.size, TOO_LARGE_BYTES) + 1);
     let total = 0;
     for (let n; total < buf.length && (n = readSync(fd, buf, total, buf.length - total, null)) > 0; ) total += n;
@@ -283,13 +298,19 @@ async function worktreeFiles(gitPath: string, worktree: string, mergeBase: strin
   }
   for (const e of uncommittedAll) if (e.file.status !== 'D') toHash.add(e.file.path);
   for (const u of untracked) toHash.add(u.path);
+  // A file can vanish while this runs (an editor's atomic save, a build): its hash is null. A vanished tracked file
+  // reads as deleted on disk (all-zero newBlob, status as the diff gave it); a vanished untracked file is dropped.
   const hashPaths = [...toHash];
-  const shas = await hashOnDisk(gitPath, worktree, hashPaths);
+  const shas = await hashOnDiskIfPresent(gitPath, worktree, hashPaths);
   const onDisk = new Map(hashPaths.map((p, i) => [p, shas[i]]));
+  const zero = '0'.repeat(compareSha.length);
 
   const real = (entries: WorkingTreeChange[]): FileChange[] =>
     entries.filter((e) => e.hasNumstat || e.file.status === 'D' || onDisk.get(e.file.path) !== e.file.oldBlob).map((e) => e.file);
-  const withDisk = (f: FileChange): FileChange => (f.status === 'D' ? f : { ...f, newBlob: onDisk.get(f.path) ?? f.newBlob });
+  const withDisk = (f: FileChange): FileChange => {
+    if (f.status === 'D' || !onDisk.has(f.path)) return f;
+    return { ...f, newBlob: onDisk.get(f.path) ?? zero };
+  };
 
   const combined = real(combinedAll);
   const uncommitted = real(uncommittedAll);
@@ -300,13 +321,12 @@ async function worktreeFiles(gitPath: string, worktree: string, mergeBase: strin
   for (const f of uncommitted) {
     if (!listed.has(f.path)) files.push({ ...withDisk(f), uncommitted: 'reverted' });
   }
-  const zero = '0'.repeat(compareSha.length);
   for (const { path, st } of untracked) {
     if (listed.has(path) || uncommittedPaths.has(path)) continue; // e.g. `git rm --cached`: already listed as D
-    files.push({
-      path, oldPath: null, status: 'A', additions: untrackedAdditions(join(worktree, path), st), deletions: 0,
-      oldBlob: zero, newBlob: onDisk.get(path)!, uncommitted: 'untracked',
-    });
+    const newBlob = onDisk.get(path);
+    const additions = newBlob == null ? undefined : untrackedAdditions(join(worktree, path), st);
+    if (newBlob == null || additions === undefined) continue; // vanished since git listed it
+    files.push({ path, oldPath: null, status: 'A', additions, deletions: 0, oldBlob: zero, newBlob, uncommitted: 'untracked' });
   }
   return files;
 }
