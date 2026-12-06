@@ -24,9 +24,6 @@ export interface WorktreesPanelProps {
 
 const PRUNE_COMMAND = 'git worktree prune';
 
-/** The command that removes a worktree, for the user to run: the path is single-quoted for a POSIX shell. */
-export const removeCommand = (path: string) => `git worktree remove '${path.replace(/'/g, `'\\''`)}'`;
-
 /** What the row is called: its branch, or "(detached)". */
 const nameOf = (w: Worktree) => w.branch ?? '(detached)';
 
@@ -128,7 +125,7 @@ export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose
                       type="button" aria-label="Open review in new tab" aria-describedby={nameId}
                       {...tip('Open review in new tab', { dir: 'sw', className: 'icon-only' })}
                       onClick={() => openInTab(w)}
-                    ><Icon name="plus" /></button>
+                    ><Icon name="newTab" /></button>
                   )}
                   {editorHref && (
                     <a
@@ -137,9 +134,6 @@ export function WorktreesPanel({ worktrees, repoId, error, base, onOpen, onClose
                     ><Icon name="linkExternal" /></a>
                   )}
                   <CopyButton text={w.path} label={`Copy path of ${labelOf(w)}`} className="icon-only" />
-                  {!gone && !w.isMain && (
-                    <CopyButton text={removeCommand(w.path)} label="Copy remove command" className="icon-only" describedBy={nameId} />
-                  )}
                   {gone && (
                     <CopyButton text={PRUNE_COMMAND} label={`Copy ${PRUNE_COMMAND}`} className="button">
                       Copy <code>{PRUNE_COMMAND}</code>

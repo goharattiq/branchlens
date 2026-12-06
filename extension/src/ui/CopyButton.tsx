@@ -10,12 +10,10 @@ const COPIED_MS = 1500;
  * With no children it is the bare icon button used on diff card headers; pass children (and a
  * `className` such as `button`) for a labelled one, which says "Copied" while the tick is up.
  */
-export function CopyButton({ text, label, className, describedBy, children }: {
+export function CopyButton({ text, label, className, children }: {
   text: string;
   label: string;
   className?: string;
-  /** The id of text that says what this button belongs to, when several look alike. */
-  describedBy?: string;
   children?: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
@@ -36,7 +34,7 @@ export function CopyButton({ text, label, className, describedBy, children }: {
   const base = className ?? 'copy-button';
   return (
     <button
-      type="button" aria-label={copied ? 'Copied' : label} aria-describedby={describedBy}
+      type="button" aria-label={copied ? 'Copied' : label}
       {...tip(copied ? 'Copied' : label, { dir: 's', className: `${base}${copied ? ' is-copied' : ''}` })}
       onClick={() => void copy()}
     >

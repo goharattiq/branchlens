@@ -51,3 +51,9 @@ Each item had one sensible way:
 
 ## Left to the builder
 - Exact combobox styling (follow `Picker.tsx` patterns); test layout.
+
+## Change after testing (2026-12-06)
+
+- The user removed item 2: there is no "Copy remove command" button. Rows whose folder is missing still offer the
+  `git worktree prune` copy.
+- "Open review in new tab" uses a dedicated browser-tab icon (`newTab`) instead of `plus`.

@@ -112,6 +112,14 @@ const ICONS = {
   trash: <path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.75 9h6.5l.75-9" />,
   pencil: <path d="M11 2.5l2.5 2.5-8 8H3v-2.5zM9.5 4l2.5 2.5" />,
   plus: <path d="M8 3v10M3 8h10" />,
+  /** A browser window with a tab on top and a plus inside: "open in a new tab". */
+  newTab: (
+    <>
+      <path d="M1.75 4.75h12.5v8.5H1.75z" />
+      <path d="M1.75 4.75v-2h5.25l1 2" />
+      <path d="M8 7v4M6 9h4" />
+    </>
+  ),
   keyboard: <path d="M1.75 4h12.5v8H1.75zM4.25 6.75h.01M6.75 6.75h.01M9.25 6.75h.01M11.75 6.75h.01M5 9.5h6" />,
   columns: <path d="M2 2.75h12v10.5H2zM8 2.75v10.5" />,
   rows: <path d="M2 2.75h12v10.5H2zM2 8h12" />,

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Worktree } from '../../shared/types';
-import { WorktreesPanel, removeCommand } from '../src/review/WorktreesPanel';
+import { WorktreesPanel } from '../src/review/WorktreesPanel';
 import { supportsWorktrees } from '../src/lib/helperInfo';
 import { editorFolderUrl } from '../src/lib/editor';
 import { decodeUrlState } from '../src/lib/urlState';
@@ -136,23 +136,11 @@ describe('WorktreesPanel actions', () => {
 
 const createdState = () => decodeUrlState(new URL(create.mock.calls[0][0].url).search);
 
-describe('removeCommand', () => {
-  it('single-quotes the path, escaping embedded quotes', () => {
-    expect(removeCommand('/a/b')).toBe("git worktree remove '/a/b'");
-    expect(removeCommand("/a/it's")).toBe("git worktree remove '/a/it'\\''s'");
-  });
-});
-
-describe('WorktreesPanel new tab and remove command', () => {
-  it('copies the remove command of a linked row only', async () => {
+describe('WorktreesPanel new tab', () => {
+  it('offers no remove command: BranchLens never removes worktrees, and missing rows keep only the prune copy', () => {
     renderPanel([main, wt({ path: "/w/it's" }), missing]);
-    const rows = screen.getAllByRole('listitem');
-    expect(within(rows[0]).queryByRole('button', { name: 'Copy remove command' })).toBeNull();
-    expect(within(rows[2]).queryByRole('button', { name: 'Copy remove command' })).toBeNull();
-    expect(within(rows[2]).getByRole('button', { name: 'Copy git worktree prune' })).toBeTruthy();
-    const { user, write } = setupUser();
-    await user.click(within(rows[1]).getByRole('button', { name: 'Copy remove command' }));
-    expect(write).toHaveBeenCalledWith("git worktree remove '/w/it'\\''s'");
+    expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
+    expect(within(screen.getAllByRole('listitem')[2]).getByRole('button', { name: 'Copy git worktree prune' })).toBeTruthy();
   });
 
   it('opens the review in a new tab with repo, base, compare and the files tab, leaving the panel open', async () => {
@@ -195,15 +183,13 @@ describe('WorktreesPanel new tab and remove command', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('describes both new buttons with their row, so identical names can be told apart', () => {
+  it('describes the new-tab button with its row, so identical names can be told apart', () => {
     renderPanel([feature, detached]);
     const described = (row: HTMLElement, name: string) =>
       document.getElementById(within(row).getByRole('button', { name }).getAttribute('aria-describedby') ?? '')?.textContent;
     const [a, b] = screen.getAllByRole('listitem');
     expect(described(a, 'Open review in new tab')).toBe('feat/tooltips');
-    expect(described(a, 'Copy remove command')).toBe('feat/tooltips');
     expect(described(b, 'Open review in new tab')).toBe('(detached) ddddddd');
-    expect(described(b, 'Copy remove command')).toBe('(detached) ddddddd');
   });
 
   it('falls back to window.open when there is no tabs API', async () => {
