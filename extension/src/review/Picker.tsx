@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Icon, type IconName } from '../ui/Icon';
 import { tip } from '../ui/Tooltip';
 
@@ -25,6 +25,17 @@ export interface PickerProps<T> {
 }
 
 const MAX_SHOWN = 300;
+
+/**
+ * Long names are cut with an ellipsis; on hover, give such a label its full text as a tooltip (and
+ * drop it again when the label fits). Runs on React's pointerover, before the shared tooltip layer's
+ * document listener reads `data-tooltip`.
+ */
+function showFullIfTruncated(e: PointerEvent<HTMLElement>): void {
+  const el = e.currentTarget;
+  if (el.scrollWidth > el.clientWidth) el.setAttribute('data-tooltip', el.textContent ?? '');
+  else el.removeAttribute('data-tooltip');
+}
 
 export function Picker<T>(props: PickerProps<T>) {
   const { items, value, getKey, getLabel, getHint, recentKeys = [], onChange, placeholder, label, title, icon, prefix, mono } = props;
@@ -146,7 +157,9 @@ export function Picker<T>(props: PickerProps<T>) {
                     onClick={() => choose(key)}
                   >
                     <span className="picker-check">{key === value && <Icon name="check" />}</span>
-                    <span className="picker-option-label">{getLabel(item)}</span>
+                    <span className="picker-option-label tooltipped-n" onPointerOver={showFullIfTruncated}>
+                      {getLabel(item)}
+                    </span>
                     {hint ? <span className="picker-option-hint">{hint}</span> : null}
                   </li>
                 );
