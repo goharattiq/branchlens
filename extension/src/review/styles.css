@@ -221,7 +221,7 @@ input[type="checkbox"] { accent-color: var(--bgColor-accent-emphasis); margin: 0
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 100;
+  z-index: 1100; /* above .popover (1000): controls inside an open popover have tooltips too */
   width: max-content;
   max-width: 260px;
   padding: 4px 8px;
