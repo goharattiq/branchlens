@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
@@ -365,6 +365,25 @@ describe('workingTreeArgs', () => {
 });
 
 describe('noRepoToolsArgs', () => {
+  // These read git's real config, so keep the machine's own (e.g. a CI runner's system-wide git-lfs
+  // filter) out of it; each test sets exactly the config it is about.
+  beforeEach(() => {
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('neutralises a filter configured outside the repo (a global git-lfs install)', async () => {
+    const repo = await repoWithCleanup();
+    const global = join(tempDir(), 'gitconfig');
+    writeFileSync(global, '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\trequired = true\n');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', global);
+    expect(await noRepoToolsArgs('git', repo.dir)).toEqual([
+      '-c', 'core.fsmonitor=false',
+      '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false',
+    ]);
+  });
+
   it('is only the fsmonitor override when no filters are configured', async () => {
     const repo = await repoWithCleanup();
     expect(await noRepoToolsArgs('git', repo.dir)).toEqual(['-c', 'core.fsmonitor=false']);
