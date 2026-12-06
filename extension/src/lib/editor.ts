@@ -53,9 +53,30 @@ export function checkoutFor(repo: Repo, branches: BranchList | null, compare: st
  * is turned off or the custom template is unusable.
  */
 export function editorUrl(editor: Editor, checkout: string, relPath: string, line = 1, customTemplate = ''): string | null {
+  const template = usableTemplate(editor, customTemplate);
+  if (!template) return null;
+  return fill(template, `${checkout.replace(/\/+$/, '')}/${relPath}`, line);
+}
+
+/** The editor's URL template, or null when opening is off or the custom template is unusable. */
+function usableTemplate(editor: Editor, customTemplate: string): string | null {
   const template = editor === 'custom' ? customTemplate.trim() : EDITORS.find((e) => e.id === editor)?.template;
   if (!template || (editor === 'custom' && templateProblem(template))) return null;
-  const abs = `${checkout.replace(/\/+$/, '')}/${relPath}`;
-  const encoded = abs.split('/').map(encodeURIComponent).join('/');
+  return template;
+}
+
+function fill(template: string, absPath: string, line: number): string {
+  const encoded = absPath.split('/').map(encodeURIComponent).join('/');
   return template.split('{path}').join(encoded).split('{line}').join(String(Math.max(1, line)));
+}
+
+/**
+ * A URL that opens the folder `dir` in the chosen editor. The built-in editors take a folder as a bare
+ * path, so their `:line:col` suffix is dropped; a custom template is filled as it is (line 1).
+ */
+export function editorFolderUrl(editor: Editor, dir: string, customTemplate = ''): string | null {
+  const template = usableTemplate(editor, customTemplate);
+  if (!template) return null;
+  const bare = editor === 'custom' ? template : template.replace(/:\{line\}(:1)?$/, '');
+  return fill(bare, dir.replace(/\/+$/, ''), 1);
 }

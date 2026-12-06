@@ -13,6 +13,7 @@ import { useReviewData } from './useReviewData';
 import { useCommitView } from './useCommitView';
 import { noticeWorthShowing, useGithubHandoff, type HandoffNotice } from './useGithubHandoff';
 import { useResolveSelection, useSelection } from './useSelection';
+import { UncommittedBanner } from './UncommittedBanner';
 
 const NOTHING_TO_REVIEW = "Nothing to review — this branch has no commits that aren't on base.";
 
@@ -81,6 +82,11 @@ export function ReviewShell() {
   // Reported by the Files tab; tagged with the comparison it belongs to so a stale value never shows.
   const [reported, setReported] = useState<{ key: string; progress: Progress } | null>(null);
   const filesKey = `${state.repo}\0${state.base}\0${state.compare}`;
+  // Analytics (like Commits and the GitHub link) is about what the branch committed, not what is on disk.
+  const committedSummary = useMemo(() => {
+    const s = data.summary;
+    return s && s.files.some((f) => f.uncommitted) ? { ...s, files: s.files.filter((f) => !f.uncommitted) } : s;
+  }, [data.summary]);
 
   // Most recently used repos first; ties keep discovery order (Array.sort is stable).
   const sortedRepos = useMemo(() => {
@@ -126,7 +132,10 @@ export function ReviewShell() {
     );
   } else if (!state.base) {
     body = <Blankslate illustration="branches" title="Choose a base"><p>Pick a base branch to compare against.</p></Blankslate>;
-  } else if (state.base === state.compare || (data.summary && data.summary.commits.length === 0)) {
+  } else if (
+    state.base === state.compare
+    || (data.summary && data.summary.commits.length === 0 && !data.summary.files.some((f) => f.uncommitted))
+  ) {
     body = <Blankslate illustration="caughtUp" title="All caught up"><p>{NOTHING_TO_REVIEW}</p></Blankslate>;
   } else {
     const s = data.summary;
@@ -141,9 +150,9 @@ export function ReviewShell() {
             onSelect={commitView.select}
           />
         )}
-        {state.tab === 'analytics' && s && state.repo && state.base && state.compare && (
+        {state.tab === 'analytics' && committedSummary && state.repo && state.base && state.compare && (
           <AnalyticsTab
-            summary={s} repoId={state.repo} base={state.base} compare={state.compare}
+            summary={committedSummary} repoId={state.repo} base={state.base} compare={state.compare}
             onOpenFiles={() => sel.setTab('files')}
           />
         )}
@@ -161,8 +170,11 @@ export function ReviewShell() {
   const progress = state.tab === 'files' && commitView.selection.kind === 'all' && data.summary && reported?.key === filesKey ? reported.progress : null;
 
   const env = useMemo(
-    () => ({ checkout: data.currentRepo && state.compare ? checkoutFor(data.currentRepo, data.branches, state.compare) : null }),
-    [data.currentRepo, data.branches, state.compare],
+    () => ({
+      checkout: data.currentRepo && state.compare ? checkoutFor(data.currentRepo, data.branches, state.compare) : null,
+      refresh: data.refresh,
+    }),
+    [data.currentRepo, data.branches, state.compare, data.refresh],
   );
 
   return (
@@ -174,9 +186,16 @@ export function ReviewShell() {
         progress={progress} fetching={data.fetching} refreshing={data.refreshing} fetchError={data.fetchError}
         onRepo={sel.selectRepo} onBase={sel.selectBase} onCompare={sel.selectCompare}
         onTab={sel.setTab} onFetch={() => void data.fetchRemote()} onRefresh={data.refresh}
+        worktreesSupported={data.worktreesSupported} worktrees={data.worktrees} worktreesError={data.worktreesError}
       />
       {handoff.notice && noticeWorthShowing(handoff.notice) && (
         <HandoffBanner notice={handoff.notice} onDismiss={handoff.dismiss} />
+      )}
+      {state.tab === 'files' && data.worktreesSupported && !data.error && (
+        <UncommittedBanner
+          changes={data.worktreeChanges} include={data.includeUncommitted} included={!!data.summary?.worktreePath}
+          notice={data.worktreeNotice} onChange={data.setIncludeUncommitted}
+        />
       )}
       <main className="main">{body}</main>
     </div>

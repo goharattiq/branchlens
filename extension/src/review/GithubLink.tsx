@@ -2,15 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { BranchList, Repo } from '../../../shared/types';
 import { notesKey, notesToMarkdown, sortNotes, type Note } from '../lib/notes';
 import { bareBranch, comparePushed, compareUrl, githubSlug } from '../lib/prLink';
+import { openTab } from '../lib/openTab';
 import { storage } from '../lib/storage';
 import { Icon } from '../ui/Icon';
 import { onMenuKeyDown, Popover, useFocusFirstItem } from '../ui/Popover';
 import { tip } from '../ui/Tooltip';
-
-function openTab(url: string): void {
-  if (chrome.tabs?.create) void chrome.tabs.create({ url });
-  else window.open(url, '_blank', 'noopener');
-}
 
 /**
  * The return trip to github.com. When the open comparison belongs to a GitHub repo whose compare

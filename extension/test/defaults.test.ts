@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pickDefaults } from '../src/lib/defaults';
+import { pickDefaults, refExists } from '../src/lib/defaults';
 import type { Branch, BranchList } from '../../shared/types';
 
 const b = (name: string, kind: Branch['kind'] = name.includes('origin/') ? 'remote' : 'local'): Branch => ({
@@ -60,5 +60,24 @@ describe('pickDefaults', () => {
   it('keeps a saved compare of HEAD only while still detached', () => {
     expect(pickDefaults(list(['main'], null, null), { compare: 'HEAD' }).compare).toBe('HEAD');
     expect(pickDefaults(list(['main', 'f'], 'f', null), { compare: 'HEAD' }).compare).toBe('f');
+  });
+});
+
+describe('refExists', () => {
+  const l = list(['main', 'feat'], 'feat', null);
+  it('knows branches, and HEAD only while detached', () => {
+    expect(refExists(l, 'main')).toBe(true);
+    expect(refExists(l, 'nope')).toBe(false);
+    expect(refExists(l, 'HEAD')).toBe(false);
+    expect(refExists(list(['main'], null, null), 'HEAD')).toBe(true);
+  });
+
+  it('accepts a full 40-hex sha (a detached worktree), but not a short or non-hex string', () => {
+    expect(refExists(l, 'a'.repeat(40))).toBe(true);
+    expect(refExists(l, 'AbCdEf0123456789'.repeat(2) + '01234567')).toBe(true);
+    expect(refExists(l, 'a'.repeat(39))).toBe(false);
+    expect(refExists(l, 'a'.repeat(41))).toBe(false);
+    expect(refExists(l, 'g'.repeat(40))).toBe(false);
+    expect(refExists(l, 'abc1234')).toBe(false);
   });
 });

@@ -266,7 +266,7 @@ export function DiffRows({ items, mode, lang, onExpand, onRetry, marks, notes, f
                 <tr key={it.key} className="diff-expand">
                   <td colSpan={span}>
                     {it.text}
-                    {it.retry && onRetry && <> <button type="button" className="button" onClick={onRetry}>Retry</button></>}
+                    {it.retry && onRetry && <> <button type="button" className="button" onClick={onRetry}>{it.retryLabel ?? 'Retry'}</button></>}
                   </td>
                 </tr>
               );

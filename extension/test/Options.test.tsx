@@ -11,6 +11,7 @@ vi.mock('../src/lib/hostClient', async (importOriginal) => {
 
 import { Options } from '../src/options/Options';
 import { RpcError } from '../src/lib/hostClient';
+import { __resetHostInfo } from '../src/lib/helperInfo';
 import { DEFAULT_GLOBAL_RULES } from '../src/lib/rules';
 
 const repo = (name: string): Repo => ({
@@ -74,6 +75,7 @@ function setupHost(over: Record<string, Handler> = {}) {
 const calls = () => host.call.mock.calls.map((c) => c[0] as string);
 
 beforeEach(() => {
+  __resetHostInfo();
   installChrome();
   host.call.mockReset();
   setupHost();
@@ -165,6 +167,38 @@ describe('Options: Project folders', () => {
     expect(calls()).toEqual(['addRoot', 'discoverRepos']);
     expect(host.call.mock.calls[0][1]).toEqual({ path: '~/code' });
     expect((within(folders).getByRole('textbox', { name: 'Folder path' }) as HTMLInputElement).value).toBe('');
+  });
+
+  it('with a helper that can list folders, completes a path and adds the highlighted folder', async () => {
+    setupHost({
+      hostInfo: () => ({ version: '0.3.0', gitVersion: '2.50.1', supportsListDirs: true }),
+      listDirs: () => ({ dirs: ['/Users/me/code', '/Users/me/codex'], home: '/Users/me' }),
+    });
+    const user = userEvent.setup();
+    await renderOptions();
+    host.call.mockClear();
+    const folders = section('Project folders');
+    await user.type(await within(folders).findByRole('combobox', { name: 'Folder path' }), '~/co');
+    await within(folders).findByRole('option', { name: '~/code' });
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => expect(calls()).toContain('addRoot'));
+    expect(host.call.mock.calls.find((c) => c[0] === 'addRoot')![1]).toEqual({ path: '~/code' });
+    expect(calls()).toContain('discoverRepos');
+  });
+
+  it('adds the typed folder with the Add button when the combobox is showing', async () => {
+    setupHost({
+      hostInfo: () => ({ version: '0.3.0', gitVersion: '2.50.1', supportsListDirs: true }),
+      listDirs: () => ({ dirs: [], home: '/Users/me' }),
+    });
+    const user = userEvent.setup();
+    await renderOptions();
+    host.call.mockClear();
+    const folders = section('Project folders');
+    await user.type(await within(folders).findByRole('combobox', { name: 'Folder path' }), '~/code');
+    await user.click(within(folders).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(calls()).toContain('addRoot'));
+    expect(host.call.mock.calls.find((c) => c[0] === 'addRoot')![1]).toEqual({ path: '~/code' });
   });
 
   it('removing a root calls removeRoot, then discoverRepos', async () => {

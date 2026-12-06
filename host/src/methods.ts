@@ -1,5 +1,10 @@
-import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  accessSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync,
+  statSync, type Stats,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import type {
   BranchList,
   CompareSummary,
@@ -7,12 +12,19 @@ import type {
   FileContentResult,
   FileDiffResult,
   HostInfo,
+  ListDirsResult,
   MethodName,
+  Worktree,
 } from '../../shared/types';
 import { expandHome, loadConfig, resolveRoot, saveConfig, type HostConfig } from './config';
+import { listDirs } from './dirs';
 import { DIFF_FLAGS, HostError, runGit } from './git';
-import { FOR_EACH_REF_FORMAT, LOG_FORMAT, parseLog, parseRawNumstat, parseRefs } from './parse';
+import {
+  FOR_EACH_REF_FORMAT, gitlinkPaths, LOG_FORMAT, parseLog, parseRawNumstat, parseRawNumstatByPath, parseRefs, parseWorktreeList,
+  type WorkingTreeChange, type WorktreeEntry,
+} from './parse';
 import { discoverRepos, resolveRepo } from './repos';
+import { countChanges, hashOnDiskIfPresent, objectFormat, pathInWorktree, resolveWorktree, workingTreeArgs } from './worktree';
 
 /** The empty tree: used as `from` when the first selected commit is a root commit. */
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -24,8 +36,19 @@ const MIN_CHUNK_BYTES = 4;
 const MAX_FRAMED_BYTES = 1_000_000; // headroom under Chrome's 1 MB native messaging limit
 const LARGE_DIFF_CACHE_SIZE = 5;
 const BINARY_SNIFF_BYTES = 8000;
+const UNTRACKED_DIFF_MAX_BYTES = 64 * 1024 * 1024; // largest untracked file turned into a patch (runGit's maxBuffer)
 const FETCH_TIMEOUT_MS = 60_000;
 const HEX_SHA = /^[0-9a-fA-F]{4,40}$/;
+const WORKTREE_CONCURRENCY = 4;
+/**
+ * Most uncommitted + untracked files a compareSummary will include (the extension has the same number). Above it
+ * the call fails before hashing or reading anything: such counts are almost always an un-ignored build or
+ * dependency folder, and the answer would take long and outgrow the 1 MB native messaging limit.
+ */
+export const MAX_WORKTREE_FILES = 3000;
+const UNBORN_HEAD = /^0+$/; // `HEAD 000…` in worktree list: a branch with no commits yet
+/** `to`/`rev` value meaning the files on disk in `worktreePath` (which must have `compare` checked out). */
+const WORKTREE = 'WORKTREE';
 
 // ---------------------------------------------------------------------------------------------
 // Param validation
@@ -76,6 +99,19 @@ function optIndex(p: Params, key: string): number {
 /** `ignoreWhitespace: true` -> `git diff -w`, so changes that only touch whitespace drop out of the diff. */
 function whitespaceArgs(p: Params): string[] {
   return optBool(p, 'ignoreWhitespace') ? ['--ignore-all-space'] : [];
+}
+
+/** The worktree a `WORKTREE` request reads, unvalidated: both fields are required. */
+interface WorktreeParams {
+  worktreePath: string;
+  compare: string;
+}
+
+function worktreeParams(p: Params, key: string): WorktreeParams {
+  if (p.worktreePath === undefined || p.worktreePath === null || p.compare === undefined || p.compare === null) {
+    throw badParams(`${key}: '${WORKTREE}' needs worktreePath and compare`);
+  }
+  return { worktreePath: reqString(p, 'worktreePath'), compare: reqString(p, 'compare') };
 }
 
 const isGitFailed = (e: unknown): boolean => e instanceof HostError && e.code === 'GIT_FAILED';
@@ -183,6 +219,241 @@ function diffResult(d: DiffText, allowLarge: boolean, chunk: number): FileDiffRe
   };
 }
 
+/** `fn` over `items` with at most `limit` in flight; results keep the input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Working-tree files (compareSummary with worktreePath)
+
+const ALL_ZERO = /^0+$/;
+
+/** Lines as `git diff --numstat` counts them for an added file: newlines, plus a last line without one. */
+function countLines(buf: Buffer): number {
+  let n = 0;
+  for (let at = buf.indexOf(0x0a); at !== -1; at = buf.indexOf(0x0a, at + 1)) n++;
+  return buf.length > 0 && buf[buf.length - 1] !== 0x0a ? n + 1 : n;
+}
+
+/** fs errors meaning the path vanished or changed type since it was listed. */
+const GONE_CODES = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EINVAL', 'EISDIR']);
+
+/** False for a regular file this process cannot read (EACCES, EPERM); `git hash-object` would fail on it. */
+function readable(full: string, st: Stats): boolean {
+  if (!st.isFile()) return true; // a symlink is read as its link text, which needs no read permission
+  try {
+    accessSync(full, fsConstants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Added-line count of an untracked file (`st` = its lstat when listed), or null when it is binary (NUL in the first
+ * BINARY_SNIFF_BYTES) or over TOO_LARGE_BYTES. A symlink counts its link text and is never read through; a large
+ * file is never read whole. `undefined` when the file vanished or changed type since `st` (the caller drops it).
+ * Any other fs failure is a HostError.
+ */
+export function untrackedAdditions(full: string, st: Stats): number | null | undefined {
+  try {
+    return readUntrackedAdditions(full, st);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== undefined && GONE_CODES.has(code)) return undefined;
+    throw new HostError('GIT_FAILED', `cannot read ${full}: ${(e as Error).message}`);
+  }
+}
+
+function readUntrackedAdditions(full: string, st: Stats): number | null | undefined {
+  const data = readOnDisk(full, st);
+  if (data === undefined) return undefined;
+  if (data === 'tooLarge') return null;
+  return data.subarray(0, BINARY_SNIFF_BYTES).includes(0) ? null : countLines(data);
+}
+
+/**
+ * Bytes of the file at `full` (`st` = its lstat), without following a symlink: a symlink gives its link text.
+ * 'tooLarge' over TOO_LARGE_BYTES (never read whole); `undefined` when it is no longer a file or symlink.
+ * fs errors propagate.
+ */
+function readOnDisk(full: string, st: Stats, cap = TOO_LARGE_BYTES): Buffer | 'tooLarge' | undefined {
+  if (st.isSymbolicLink()) return readlinkSync(full, { encoding: 'buffer' });
+  if (!st.isFile()) return undefined;
+  if (st.size > cap) return lstatSync(full).isFile() ? 'tooLarge' : undefined;
+  // O_NOFOLLOW: a file swapped for a symlink since lstat is refused (ELOOP) rather than followed.
+  const fd = openSync(full, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) return undefined;
+    const buf = Buffer.alloc(Math.min(fst.size, cap) + 1);
+    let total = 0;
+    for (let n; total < buf.length && (n = readSync(fd, buf, total, buf.length - total, null)) > 0; ) total += n;
+    if (total > cap) return 'tooLarge'; // grew since stat
+    return buf.subarray(0, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function tryLstat(p: string): Stats | null {
+  try {
+    return lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+
+const C_ESCAPES: Record<number, string> = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r', 0x22: '"', 0x5c: '\\' };
+
+/** A path as git writes it in a diff header (core.quotePath on): C-quoted when it has `"`, `\`, control or non-ASCII bytes. */
+function quoteGitPath(name: string): string {
+  let out = '';
+  let quoted = false;
+  for (const b of Buffer.from(name, 'utf8')) {
+    if (b in C_ESCAPES) out += `\\${C_ESCAPES[b]}`;
+    else if (b < 0x20 || b >= 0x7f) out += `\\${b.toString(8).padStart(3, '0')}`;
+    else {
+      out += String.fromCharCode(b);
+      continue;
+    }
+    quoted = true;
+  }
+  return quoted ? `"${out}"` : name;
+}
+
+/**
+ * The patch `git diff --no-index -- /dev/null <path>` prints for a new file with content `data` (DIFF_FLAGS
+ * prefixes, 7-digit abbreviated index), built in-process so git never opens the path (it would follow a symlink to
+ * a folder). `mode` is 120000 for a symlink (data = link text), else 100644 / 100755.
+ */
+function newFilePatch(path: string, mode: string, data: Buffer, algo: 'sha1' | 'sha256'): Buffer {
+  const blob = createHash(algo).update(`blob ${data.length}\0`).update(data).digest('hex');
+  const b = quoteGitPath(`b/${path}`);
+  const head = `diff --git ${quoteGitPath(`a/${path}`)} ${b}\nnew file mode ${mode}\nindex 0000000..${blob.slice(0, 7)}\n`;
+  if (data.length === 0) return Buffer.from(head);
+  if (data.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return Buffer.from(`${head}Binary files /dev/null and ${b} differ\n`);
+  const n = countLines(data);
+  const tab = path.includes(' ') ? '\t' : ''; // git marks the end of a name containing a space
+  const parts: Buffer[] = [Buffer.from(`${head}--- /dev/null\n+++ ${b}${tab}\n@@ -0,0 +1${n === 1 ? '' : `,${n}`} @@\n`)];
+  for (let start = 0; start < data.length; ) {
+    const nl = data.indexOf(0x0a, start);
+    const end = nl === -1 ? data.length : nl + 1;
+    parts.push(Buffer.from('+'), data.subarray(start, end));
+    start = end;
+  }
+  if (data[data.length - 1] !== 0x0a) parts.push(Buffer.from('\n\\ No newline at end of file\n'));
+  return Buffer.concat(parts);
+}
+
+/** `[size, mtimeMs]` per path by lstat (null when missing): part of a working-tree diff's cache key. */
+function diskStamp(worktree: string, paths: string[]): Array<[number, number] | null> {
+  return paths.map((p) => {
+    const st = tryLstat(join(worktree, p));
+    return st === null ? null : [st.size, st.mtimeMs];
+  });
+}
+
+/**
+ * Files of a compare that includes the worktree's uncommitted changes (`worktree` already validated):
+ * - combined = mergeBase → disk; each entry also in uncommitted (compareSha → disk) is `uncommitted: 'modified'`;
+ * - uncommitted entries absent from combined (an edit undid the branch's change) are `'reverted'`;
+ * - untracked files are status A, `'untracked'`.
+ * - `gitlinks` (committed submodule pointer changes, which the working-tree diffs skip) are added untagged.
+ * Every on-disk (not deleted) file gets its `hash-object --no-filters` blob, except an untracked file this process
+ * can't read: it is listed with `additions: null` and an all-zero newBlob. Stat-only entries (no numstat line,
+ * on-disk blob equal to the stored one) are dropped. More than MAX_WORKTREE_FILES uncommitted + untracked entries
+ * fail with GIT_FAILED before anything is hashed or read.
+ */
+async function worktreeFiles(
+  gitPath: string, worktree: string, mergeBase: string, compareSha: string, gitlinks: FileChange[],
+): Promise<FileChange[]> {
+  const tools = await workingTreeArgs(gitPath, worktree);
+  const run = (args: string[]) => runGit({ gitPath, cwd: worktree, args: [...tools, ...args] });
+  const diff = async (sha: string) => {
+    const out = await run(['diff', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, '--ignore-submodules=all', sha, '--']);
+    return parseRawNumstatByPath(out.stdout);
+  };
+  const [combinedAll, uncommittedAll, others] = await Promise.all([
+    diff(mergeBase),
+    diff(compareSha),
+    run(['ls-files', '--others', '--exclude-standard', '-z']),
+  ]);
+
+  const othersPaths = others.stdout.toString('utf8').split('\0').filter((p) => p !== '');
+  const changed = othersPaths.length + uncommittedAll.length;
+  if (changed > MAX_WORKTREE_FILES) {
+    throw new HostError('GIT_FAILED', `${changed} changed files in the worktree: too many to include (check .gitignore)`);
+  }
+
+  // Only files and symlinks: an untracked nested repo is listed as `dir/`.
+  const untracked: Array<{ path: string; st: Stats; readable: boolean }> = [];
+  for (const path of othersPaths) {
+    let st: Stats;
+    try {
+      st = lstatSync(join(worktree, path));
+    } catch {
+      continue; // removed since git listed it
+    }
+    if (st.isFile() || st.isSymbolicLink()) untracked.push({ path, st, readable: readable(join(worktree, path), st) });
+  }
+
+  // Deleted files (status D) are not on disk and are never hashed.
+  const toHash = new Set<string>();
+  for (const e of combinedAll) {
+    if (e.file.status !== 'D' && (!e.hasNumstat || ALL_ZERO.test(e.file.newBlob))) toHash.add(e.file.path);
+  }
+  for (const e of uncommittedAll) if (e.file.status !== 'D') toHash.add(e.file.path);
+  for (const u of untracked) if (u.readable) toHash.add(u.path);
+  // A file can vanish while this runs (an editor's atomic save, a build): its hash is null. A vanished tracked file
+  // reads as deleted on disk (all-zero newBlob, status as the diff gave it); a vanished untracked file is dropped.
+  const hashPaths = [...toHash];
+  const shas = await hashOnDiskIfPresent(gitPath, worktree, hashPaths);
+  const onDisk = new Map(hashPaths.map((p, i) => [p, shas[i]]));
+  const zero = '0'.repeat(compareSha.length);
+
+  const real = (entries: WorkingTreeChange[]): FileChange[] =>
+    entries.filter((e) => e.hasNumstat || e.file.status === 'D' || onDisk.get(e.file.path) !== e.file.oldBlob).map((e) => e.file);
+  const withDisk = (f: FileChange): FileChange => {
+    if (f.status === 'D' || !onDisk.has(f.path)) return f;
+    return { ...f, newBlob: onDisk.get(f.path) ?? zero };
+  };
+
+  const combined = real(combinedAll);
+  const uncommitted = real(uncommittedAll);
+  const uncommittedPaths = new Set(uncommitted.map((f) => f.path));
+  const files: FileChange[] = combined.map((f) =>
+    uncommittedPaths.has(f.path) ? { ...withDisk(f), uncommitted: 'modified' } : withDisk(f));
+  const listed = new Set(files.map((f) => f.path));
+  for (const f of uncommitted) {
+    if (!listed.has(f.path)) files.push({ ...withDisk(f), uncommitted: 'reverted' });
+  }
+  for (const { path, st, readable: canRead } of untracked) {
+    if (listed.has(path) || uncommittedPaths.has(path)) continue; // e.g. `git rm --cached`: already listed as D
+    if (!canRead) {
+      files.push({ path, oldPath: null, status: 'A', additions: null, deletions: 0, oldBlob: zero, newBlob: zero, uncommitted: 'untracked' });
+      continue;
+    }
+    const newBlob = onDisk.get(path);
+    const additions = newBlob == null ? undefined : untrackedAdditions(join(worktree, path), st);
+    if (newBlob == null || additions === undefined) continue; // vanished since git listed it
+    files.push({ path, oldPath: null, status: 'A', additions, deletions: 0, oldBlob: zero, newBlob, uncommitted: 'untracked' });
+  }
+  const all = new Set(files.map((f) => f.path));
+  for (const g of gitlinks) if (!all.has(g.path)) files.push(g);
+  return files;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 export function createHandlers(ctx: { configFile: string }): Record<MethodName, Handler> {
@@ -213,6 +484,22 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     return parseRawNumstat(out.stdout);
   }
 
+  /**
+   * Committed submodule pointer changes between mergeBase and compareSha, as the committed-only list has them.
+   * The working-tree diffs pass `--ignore-submodules=all`, which hides these too; this tree-to-tree diff reads no
+   * working tree, so it needs no such flag.
+   */
+  async function committedGitlinks(r: Repo, mergeBase: string, compareSha: string): Promise<FileChange[]> {
+    const raw = await r.git(['diff', '--raw', '-z', '--no-abbrev', ...DIFF_FLAGS, mergeBase, compareSha, '--']);
+    const paths = gitlinkPaths(raw.stdout);
+    if (paths.length === 0) return [];
+    const wanted = new Set(paths);
+    const out = await r.git([
+      '--literal-pathspecs', 'diff', '--raw', '--numstat', '-M', '-z', '--no-abbrev', ...DIFF_FLAGS, mergeBase, compareSha, '--', ...paths,
+    ]);
+    return parseRawNumstat(out.stdout).filter((f) => wanted.has(f.path));
+  }
+
   /** Runs `produce` unless this exact large diff is cached; only diffs above the large threshold are retained. */
   async function diffText(key: string, produce: () => Promise<Buffer>): Promise<DiffText> {
     const hit = largeDiffs.get(key);
@@ -228,6 +515,105 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       while (largeDiffs.size > LARGE_DIFF_CACHE_SIZE) largeDiffs.delete(largeDiffs.keys().next().value as string);
     }
     return d;
+  }
+
+  /** Real path of the worktree in `w`, after resolveWorktree has matched it to the repo and the compare ref. */
+  async function openWorktree(r: Repo, w: WorktreeParams): Promise<string> {
+    return resolveWorktree(r.cfg.gitPath, r.path, w.worktreePath, await r.ref(w.compare));
+  }
+
+  /**
+   * Throws BAD_PARAMS unless each of `paths` is exactly an entry of `git ls-files --cached --others
+   * --exclude-standard` in the worktree (`run` carries workingTreeArgs): tracked, or untracked and not ignored. A
+   * folder (listed by its files) or a nested repo (listed as `dir/`) is not an entry.
+   */
+  async function requireListed(run: (args: string[]) => Promise<{ stdout: Buffer }>, paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    const out = await run(['--literal-pathspecs', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...paths]);
+    const listed = new Set(out.stdout.toString('utf8').split('\0'));
+    for (const p of paths) if (!listed.has(p)) throw badParams(`not a file of the working copy: ${p}`);
+  }
+
+  /**
+   * `fromSha` → on-disk diff of `paths` in the worktree (each checked by pathInWorktree; those on disk must be
+   * listed by requireListed). An untracked file (one path, listed by `git ls-files --others --exclude-standard`)
+   * gets a new-file patch built in-process.
+   * The large-diff cache key includes each path's on-disk [size, mtimeMs], so an edit is never served from cache.
+   */
+  async function worktreeDiffText(
+    r: Repo, repoId: string, w: WorktreeParams, fromSha: string, paths: string[], untracked: boolean, ws: string[],
+  ): Promise<DiffText> {
+    const worktree = await openWorktree(r, w);
+    const stats = paths.map((p) => pathInWorktree(worktree, p));
+    const gitPath = r.cfg.gitPath;
+    const tools = await workingTreeArgs(gitPath, worktree);
+    const run = (args: string[]) => runGit({ gitPath, cwd: worktree, args: [...tools, ...args] });
+    let untrackedSt: Stats | undefined;
+    if (untracked) {
+      const [path] = paths;
+      if (paths.length !== 1) throw badParams('an untracked file has no oldPath');
+      const st = stats[0];
+      if (st === null) throw new HostError('GIT_FAILED', `${path} is no longer on disk`);
+      const others = await run(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', path]);
+      const listed = others.stdout.toString('utf8').split('\0').includes(path);
+      // A nested repo is listed as `dir/`: only files and symlinks are diffed.
+      if (!listed || !(st.isFile() || st.isSymbolicLink())) throw badParams(`not an untracked file: ${path}`);
+      untrackedSt = st;
+    } else {
+      // A path not on disk (a rename's old side, a deletion) has nothing to leak; git diffs it from fromSha alone.
+      await requireListed(run, paths.filter((_, i) => stats[i] !== null));
+    }
+    const key = JSON.stringify(['worktree', gitPath, repoId, worktree, fromSha, untracked, paths, ws, diskStamp(worktree, paths)]);
+    return diffText(key, async () => {
+      if (untrackedSt !== undefined) return untrackedPatch(gitPath, worktree, paths[0], untrackedSt);
+      const out = await run([
+        '--literal-pathspecs', 'diff', '-M', '--unified=3', ...ws, ...DIFF_FLAGS, '--ignore-submodules=all', fromSha, '--', ...paths,
+      ]);
+      return out.stdout;
+    });
+  }
+
+  /** New-file patch of an untracked file or symlink (`st` = its lstat), read without following it. */
+  async function untrackedPatch(gitPath: string, worktree: string, path: string, st: Stats): Promise<Buffer> {
+    const gone = () => new HostError('GIT_FAILED', `${path} is no longer a file on disk`);
+    let data: Buffer | 'tooLarge' | undefined;
+    try {
+      data = readOnDisk(join(worktree, path), st, UNTRACKED_DIFF_MAX_BYTES);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== undefined && GONE_CODES.has(code)) throw gone();
+      throw new HostError('GIT_FAILED', `cannot read ${path}: ${(e as Error).message}`);
+    }
+    if (data === undefined) throw gone();
+    if (data === 'tooLarge') throw new HostError('GIT_FAILED', `${path} is too large to diff`);
+    const mode = st.isSymbolicLink() ? '120000' : (st.mode & 0o100) !== 0 ? '100755' : '100644';
+    return newFilePatch(path, mode, data, await objectFormat(gitPath, worktree));
+  }
+
+  /**
+   * On-disk content of `path` in the worktree: a symlink is its link text; missing or not a file is GIT_FAILED; a
+   * file git does not list (ignored) is BAD_PARAMS.
+   */
+  async function worktreeContent(r: Repo, w: WorktreeParams, path: string): Promise<FileContentResult> {
+    const worktree = await openWorktree(r, w);
+    const st = pathInWorktree(worktree, path);
+    const gone = () => new HostError('GIT_FAILED', `${path} is no longer a file on disk`);
+    if (st === null || !(st.isFile() || st.isSymbolicLink())) throw gone();
+    const gitPath = r.cfg.gitPath;
+    const tools = await workingTreeArgs(gitPath, worktree);
+    await requireListed((args) => runGit({ gitPath, cwd: worktree, args: [...tools, ...args] }), [path]);
+    let data: Buffer | 'tooLarge' | undefined;
+    try {
+      data = readOnDisk(join(worktree, path), st);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== undefined && GONE_CODES.has(code)) throw gone();
+      throw new HostError('GIT_FAILED', `cannot read ${path}: ${(e as Error).message}`);
+    }
+    if (data === undefined) throw gone();
+    if (data === 'tooLarge') return { tooLarge: true };
+    if (data.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { binary: true };
+    return { text: data.toString('utf8') };
   }
 
   /**
@@ -250,6 +636,50 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     if (all !== firstParent) throw notChain();
   }
 
+  /**
+   * One overview row. Each git lookup fails on its own into null, so a broken worktree never fails the whole list.
+   * Object lookups run in the main repo (the object store is shared), so a missing folder needs no git run inside it.
+   */
+  async function worktreeRow(r: Repo, e: WorktreeEntry, baseSha: string | null): Promise<Worktree> {
+    const head = e.head !== null && !UNBORN_HEAD.test(e.head) ? e.head : null;
+    const missing = !existsSync(e.path);
+    const attempt = async <T>(fn: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await fn();
+      } catch (err) {
+        if (err instanceof HostError) return null; // git failed or timed out: this field is unknown
+        throw err; // anything else is a bug, not a broken worktree
+      }
+    };
+    const lastCommitTime = head === null ? null : await attempt(async () => {
+      const t = await r.git(['log', '-1', '--no-show-signature', '--format=%ct', head, '--']);
+      const n = Number(t.stdout.toString('utf8').trim());
+      return Number.isInteger(n) ? n : null;
+    });
+    const counts = baseSha === null || head === null ? null : await attempt(async () => {
+      await r.git(['merge-base', baseSha, head]); // fails when the histories are unrelated
+      const c = await r.git(['rev-list', '--left-right', '--count', `${baseSha}...${head}`, '--']);
+      const [behind, ahead] = c.stdout.toString('utf8').trim().split(/\s+/).map(Number);
+      return Number.isInteger(behind) && Number.isInteger(ahead) ? { behind, ahead } : null;
+    });
+    const changedFiles = missing ? null : await attempt(() => countChanges(r.cfg.gitPath, e.path));
+    const real = tryRealpath(e.path);
+    return {
+      path: e.path,
+      isMain: e.path === r.path || (real !== null && real === r.path),
+      branch: e.branch,
+      head,
+      locked: e.locked,
+      lockReason: e.lockReason,
+      prunable: e.prunable || missing,
+      missing,
+      ahead: counts?.ahead ?? null,
+      behind: counts?.behind ?? null,
+      changedFiles,
+      lastCommitTime,
+    };
+  }
+
   function roots(cfg: HostConfig): string[] {
     return [...cfg.roots];
   }
@@ -258,7 +688,31 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
     async hostInfo(): Promise<HostInfo> {
       const cfg = loadConfig(ctx.configFile);
       const gv = await gitVersion(cfg.gitPath);
-      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true };
+      return { version: HOST_VERSION, gitVersion: gv, supportsRemergeDiff: versionAtLeast(gv, 2, 36), supportsIgnoreWhitespace: true, supportsWorktrees: true, supportsListDirs: true };
+    },
+
+    async listDirs(params): Promise<ListDirsResult> {
+      const prefix = asParams(params).prefix;
+      if (typeof prefix !== 'string') throw badParams('prefix must be a string');
+      if (prefix.includes('\0')) throw badParams('prefix must not contain NUL');
+      return listDirs(prefix, homedir());
+    },
+
+    async listWorktrees(params): Promise<Worktree[]> {
+      const p = asParams(params);
+      const repoId = reqString(p, 'repo');
+      const base = p.base === undefined || p.base === null ? null : reqString(p, 'base');
+      const r = await openRepo(repoId);
+      const baseSha = base === null ? null : await r.ref(base); // a bad base fails the call, before any per-entry work
+      const out = await r.git(['worktree', 'list', '--porcelain']);
+      const entries = parseWorktreeList(out.stdout.toString('utf8')).filter((e) => !e.bare);
+      const rows = await mapLimit(entries, WORKTREE_CONCURRENCY, (e) => worktreeRow(r, e, baseSha));
+      // git lists the main copy first; keep it there, then newest commit first with unknown times last.
+      const main = rows.filter((w) => w.isMain);
+      const rest = rows
+        .filter((w) => !w.isMain)
+        .sort((a, b) => (b.lastCommitTime ?? -1) - (a.lastCommitTime ?? -1)); // unknown (null) sorts last
+      return [...main, ...rest];
     },
 
     async getRoots(): Promise<string[]> {
@@ -323,6 +777,7 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const repoId = reqString(p, 'repo');
       const base = reqString(p, 'base');
       const compare = reqString(p, 'compare');
+      const worktreePath = p.worktreePath === undefined || p.worktreePath === null ? undefined : reqString(p, 'worktreePath');
       const r = await openRepo(repoId);
       const [baseSha, compareSha] = [await r.ref(base), await r.ref(compare)];
       let mergeBase: string;
@@ -332,9 +787,15 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
         if (isGitFailed(e)) throw new HostError('NO_MERGE_BASE', `No merge base between ${base} and ${compare}`);
         throw e;
       }
+      const worktree = worktreePath === undefined ? undefined : await resolveWorktree(r.cfg.gitPath, r.path, worktreePath, compareSha);
       const log = await r.git(['log', '--topo-order', '--no-show-signature', `--format=${LOG_FORMAT}`, `${baseSha}..${compareSha}`, '--']);
-      const files = await listFiles(r, [`${baseSha}...${compareSha}`]);
-      return { mergeBase, baseSha, compareSha, commits: parseLog(log.stdout.toString('utf8')), files };
+      const commits = parseLog(log.stdout.toString('utf8'));
+      if (worktree === undefined) {
+        const files = await listFiles(r, [`${baseSha}...${compareSha}`]);
+        return { mergeBase, baseSha, compareSha, commits, files };
+      }
+      const files = await worktreeFiles(r.cfg.gitPath, worktree, mergeBase, compareSha, await committedGitlinks(r, mergeBase, compareSha));
+      return { mergeBase, baseSha, compareSha, commits, files, worktreePath: worktree };
     },
 
     async fileDiff(params): Promise<FileDiffResult> {
@@ -346,9 +807,16 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const allowLarge = optBool(p, 'allowLarge');
       const chunk = optIndex(p, 'chunk');
       const ws = whitespaceArgs(p);
-      const r = await openRepo(repoId);
-      const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
+      const untracked = optBool(p, 'untracked');
+      const w = to === WORKTREE ? worktreeParams(p, 'to') : undefined;
+      if (untracked && w === undefined) throw badParams(`untracked needs to: '${WORKTREE}'`);
       const paths = oldPath !== undefined && oldPath !== path ? [oldPath, path] : [path];
+      const r = await openRepo(repoId);
+      if (w !== undefined) {
+        const d = await worktreeDiffText(r, repoId, w, await r.ref(from), paths, untracked, ws);
+        return diffResult(d, allowLarge, chunk);
+      }
+      const [fromSha, toSha] = [await r.ref(from), await r.ref(to)];
       const key = JSON.stringify(['diff', r.cfg.gitPath, repoId, fromSha, toSha, paths, ws]);
       const d = await diffText(key, async () => {
         const out = await r.git(['--literal-pathspecs', 'diff', '-M', '--unified=3', ...ws, ...DIFF_FLAGS, fromSha, toSha, '--', ...paths]);
@@ -362,7 +830,9 @@ export function createHandlers(ctx: { configFile: string }): Record<MethodName, 
       const repoId = reqString(p, 'repo');
       const rev = reqString(p, 'rev');
       const path = relPath(p.path, 'path');
+      const w = rev === WORKTREE ? worktreeParams(p, 'rev') : undefined;
       const r = await openRepo(repoId);
+      if (w !== undefined) return worktreeContent(r, w, path);
       const sha = await r.ref(rev);
       const size = Number((await r.git(['cat-file', '-s', `${sha}:${path}`])).stdout.toString('utf8').trim());
       if (size > TOO_LARGE_BYTES) return { tooLarge: true };

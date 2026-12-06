@@ -116,3 +116,35 @@ describe('Picker', () => {
     }
   });
 });
+
+describe('Picker: full name on hover', () => {
+  /** jsdom has no layout, so stand in for a label whose text overflows its box (or not). */
+  function fakeWidths(overflowing: boolean) {
+    const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(overflowing ? 300 : 100);
+    const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+    return () => { sw.mockRestore(); cw.mockRestore(); };
+  }
+
+  it('gives a truncated option its full name as a tooltip', async () => {
+    const restore = fakeWidths(true);
+    try {
+      const { user } = setup();
+      await user.click(screen.getByRole('button'));
+      const label = screen.getAllByRole('option')[0].querySelector('.picker-option-label')!;
+      await user.hover(label);
+      expect(label.getAttribute('data-tooltip')).toBe('alpha');
+      expect(label.className).toMatch(/tooltipped/);
+    } finally { restore(); }
+  });
+
+  it('adds no tooltip when the name fits', async () => {
+    const restore = fakeWidths(false);
+    try {
+      const { user } = setup();
+      await user.click(screen.getByRole('button'));
+      const label = screen.getAllByRole('option')[0].querySelector('.picker-option-label')!;
+      await user.hover(label);
+      expect(label.hasAttribute('data-tooltip')).toBe(false);
+    } finally { restore(); }
+  });
+});

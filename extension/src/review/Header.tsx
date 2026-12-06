@@ -1,4 +1,5 @@
-import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
+import { useRef, useState } from 'react';
+import type { BranchList, CompareSummary, Repo, Worktree } from '../../../shared/types';
 import type { RpcError } from '../lib/hostClient';
 import { relativeTime } from '../lib/time';
 import type { UrlState } from '../lib/urlState';
@@ -8,7 +9,9 @@ import { CopyButton } from '../ui/CopyButton';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { tip } from '../ui/Tooltip';
 import { GithubLink } from './GithubLink';
+import { Popover } from '../ui/Popover';
 import { Picker } from './Picker';
+import { WorktreesPanel } from './WorktreesPanel';
 
 export interface Progress { viewed: number; total: number }
 
@@ -35,13 +38,20 @@ export interface HeaderProps {
   onFetch(): void;
   /** Re-read branches and commits from the local repo (no fetch). */
   onRefresh(): void;
+  /** The helper can list worktrees; without it the Worktrees button is not offered. */
+  worktreesSupported?: boolean;
+  /** Loaded with the branches; null until then. */
+  worktrees?: Worktree[] | null;
+  worktreesError?: string | null;
 }
 
 export function formatSummary(s: CompareSummary): string {
   const adds = s.files.reduce((n, f) => n + (f.additions ?? 0), 0);
   const dels = s.files.reduce((n, f) => n + (f.deletions ?? 0), 0);
   const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  return `${n(s.commits.length, 'commit', 'commits')} · ${n(s.files.length, 'file changed', 'files changed')} · +${adds} −${dels}`;
+  const uncommitted = s.files.filter((f) => f.uncommitted).length;
+  return `${n(s.commits.length, 'commit', 'commits')} · ${n(s.files.length, 'file changed', 'files changed')} · +${adds} −${dels}`
+    + (uncommitted > 0 ? ` · ${uncommitted} uncommitted` : '');
 }
 
 const DETACHED = 'HEAD';
@@ -78,7 +88,47 @@ const TABS: ReadonlyArray<{ id: UrlState['tab']; label: string; icon: IconName; 
   { id: 'analytics', label: 'Analytics', icon: 'bolt', hint: 'What this branch adds up to: size, shape and commit health' },
 ];
 
+/** The button beside the repo picker, and the list of working copies it opens. */
+function WorktreesButton({ count, repoId, worktrees, error, base, onOpen }: {
+  count: number;
+  repoId: string;
+  worktrees: Worktree[] | null;
+  error: string | null;
+  base?: string;
+  onOpen(w: Worktree): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button
+        ref={button} type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={`Worktrees (${count})`}
+        {...tip('Worktrees: every working copy of this repo, with its branch, changes and age', { dir: 's', className: `button worktrees-button${open ? ' is-active' : ''}` })}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon name="folderTree" />
+        <span className="counter">{count}</span>
+      </button>
+      {open && (
+        <Popover anchor={button} align="start" onClose={() => setOpen(false)} label="Worktrees" className="notes-panel worktrees-panel">
+          <WorktreesPanel worktrees={worktrees} repoId={repoId} error={error} base={base} onOpen={onOpen} onClose={() => setOpen(false)} />
+        </Popover>
+      )}
+    </>
+  );
+}
+
 export function Header(p: HeaderProps) {
+  // The loaded list is current (re-read on Refresh); the repo scan's list only until it arrives.
+  const worktreeCount = p.worktrees
+    ? p.worktrees.filter((w) => !w.isMain).length
+    : p.currentRepo?.worktrees?.length ?? 0;
+  const openWorktree = (w: Worktree) => {
+    const ref = w.branch ?? w.head;
+    if (!ref) return;
+    p.onCompare(ref);
+    p.onTab('files');
+  };
   const branchItems = p.branches?.branches ?? [];
   // While HEAD is detached, "HEAD" is a valid thing to compare.
   const compareItems =
@@ -98,6 +148,12 @@ export function Header(p: HeaderProps) {
           label="Repo" title="Switch repository" icon="repo" placeholder="Select repo" items={p.repos}
           value={p.repoId ?? null} getKey={repoKey} getLabel={repoLabel} onChange={p.onRepo}
         />
+        {p.worktreesSupported && worktreeCount > 0 && (
+          <WorktreesButton
+            count={worktreeCount} repoId={p.repoId ?? ''} worktrees={p.worktrees ?? null} error={p.worktreesError ?? null}
+            base={p.base} onOpen={openWorktree}
+          />
+        )}
         <span className="header-sep" aria-hidden="true">/</span>
         <span className="header-compare">
           <Picker

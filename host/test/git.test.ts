@@ -26,6 +26,19 @@ describe('runGit', () => {
     expect(err.message).toContain('is not a git command');
   });
 
+  it('resolves on exit codes listed in okExitCodes, and still rejects on others', async () => {
+    const args = ['config', '--get', 'no.such.key'];
+    const { stdout } = await runGit({ gitPath: 'git', cwd: repo.dir, args, okExitCodes: [1] });
+    expect(stdout.length).toBe(0);
+    const err = await runGit({ gitPath: 'git', cwd: repo.dir, args: ['config', '--get', 'no.such.key'] }).catch((e) => e);
+    expect(err).toBeInstanceOf(HostError);
+    const err2 = await runGit({
+      gitPath: 'git', cwd: repo.dir, args: ['rev-parse', '--verify', '-q', 'no-such-ref'], okExitCodes: [2],
+    }).catch((e) => e);
+    expect(err2).toBeInstanceOf(HostError);
+    expect(err2.code).toBe('GIT_FAILED');
+  });
+
   it('rejects with GIT_FAILED when the executable does not exist', async () => {
     const err = await runGit({ gitPath: '/nonexistent/git', cwd: repo.dir, args: [] }).catch((e) => e);
     expect(err).toBeInstanceOf(HostError);

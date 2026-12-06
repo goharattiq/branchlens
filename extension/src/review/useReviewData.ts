@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BranchList, CompareSummary, Repo } from '../../../shared/types';
+import type { BranchList, CompareSummary, Repo, Worktree } from '../../../shared/types';
 import { hostClient, RpcError } from '../lib/hostClient';
+import { isFullSha, pickDefaults } from '../lib/defaults';
+import { useWorktreesSupport } from '../lib/helperInfo';
 import { storage } from '../lib/storage';
 import { pruneViewed } from '../lib/viewed';
 import type { UrlState } from '../lib/urlState';
@@ -12,6 +14,23 @@ const VISIBLE_REFRESH_MS = 2000;
 interface Keyed<T> { key: string; value: T }
 const forKey = <T,>(k: Keyed<T> | null, key: string): T | null => (k && k.key === key ? k.value : null);
 
+/**
+ * The working copy that has `compare` checked out: a linked worktree of the branch, the main copy for the
+ * current branch (or a detached HEAD), or a detached linked worktree at that sha. Null when there is none;
+ * undefined while what's needed to tell is still loading.
+ */
+function workingCopyFor(
+  repo: Repo | null, list: BranchList | null, worktrees: Worktree[] | null, worktreesPending: boolean, compare: string,
+): string | null | undefined {
+  if (!list) return undefined;
+  const linked = list.branches.find((b) => b.name === compare)?.worktreePath;
+  if (linked) return linked;
+  if (compare === list.current || compare === 'HEAD') return repo?.path ?? null;
+  if (!isFullSha(compare)) return null;
+  if (!worktrees) return worktreesPending ? undefined : null;
+  return worktrees.find((w) => !w.isMain && w.head === compare)?.path ?? null;
+}
+
 function toRpcError(e: unknown): RpcError {
   return e instanceof RpcError ? e : new RpcError('GIT_FAILED', e instanceof Error ? e.message : String(e));
 }
@@ -22,6 +41,19 @@ export interface ReviewData {
   currentRepo: Repo | null;
   branches: BranchList | null;
   summary: CompareSummary | null;
+  /** Whether the git helper can list worktrees at all; the feature is hidden when it can't. */
+  worktreesSupported: boolean;
+  /** Working copies of the repo, loaded with the branches (so the panel opens without waiting); null until then. */
+  worktrees: Worktree[] | null;
+  /** Why the worktrees could not be listed. Kept apart from `error`: a failure here never replaces the review. */
+  worktreesError: string | null;
+  /** The compare's working copy and how many files in it have uncommitted changes; null when none (or unknown). */
+  worktreeChanges: { path: string; count: number } | null;
+  /** The stored "include uncommitted changes" choice for this repo + compare. */
+  includeUncommitted: boolean;
+  setIncludeUncommitted(on: boolean): void;
+  /** Set when the stored worktree no longer has compare checked out, so the summary fell back to committed-only. */
+  worktreeNotice: string | null;
   mergeBase: string | null;
   loading: boolean;
   /** Failure of the repo scan (only when there is nothing to show), branch listing or comparison. */
@@ -51,6 +83,17 @@ export function useReviewData(state: UrlState): ReviewData {
   const [branchesErr, setBranchesErr] = useState<Keyed<RpcError> | null>(null);
   const [summaryRes, setSummaryRes] = useState<Keyed<CompareSummary> | null>(null);
   const [summaryErr, setSummaryErr] = useState<Keyed<RpcError> | null>(null);
+  const worktreesSupport = useWorktreesSupport();
+  const worktreesSupported = worktreesSupport === true;
+  const [worktreesRes, setWorktreesRes] = useState<Keyed<Worktree[]> | null>(null);
+  const [worktreesErr, setWorktreesErr] = useState<Keyed<string> | null>(null);
+  const [includeStore, setIncludeStore] = useState<Record<string, boolean> | null>(null);
+  /** The summary key whose worktree request failed, so it was re-read committed-only, and why. */
+  const [lost, setLost] = useState<Keyed<string> | null>(null);
+  const lostRef = useRef(lost);
+  lostRef.current = lost;
+  /** Set by an explicit refresh: try a worktree that failed before again (a return to the tab doesn't). */
+  const retryWorktree = useRef(false);
   const [fetching, setFetching] = useState(false);
   const [fetchErr, setFetchErr] = useState<Keyed<RpcError> | null>(null);
   // Re-reading branches/commits keeps the old data on screen (it is keyed, so nothing clears), so the
@@ -58,22 +101,39 @@ export function useReviewData(state: UrlState): ReviewData {
   // it while true stops a second click piling on. It clears as soon as the re-read's results land.
   const [refreshing, setRefreshing] = useState(false);
 
-  const refresh = useCallback(() => { setRefreshing(true); setReload((n) => n + 1); }, []);
+  const reloadAll = useCallback(() => { setRefreshing(true); setReload((n) => n + 1); }, []);
+  const refresh = useCallback(() => { retryWorktree.current = true; reloadAll(); }, [reloadAll]);
 
   // New local commits show up when the user comes back from their terminal or editor. The old data stays on
   // screen while the reload runs (results are keyed by repo/base/compare, which do not change).
   const lastVisibleRefresh = useRef(0);
+  /** compareSummary requests not settled yet (a worktree summary can take a while on a big working tree). */
+  const summariesInFlight = useRef(0);
+  /**
+   * Refresh on coming back, at most once per VISIBLE_REFRESH_MS (focus and visibilitychange often fire together),
+   * and not while a summary is still being read: that would only queue another full read behind it.
+   */
+  const refreshOnReturn = useCallback(() => {
+    if (summariesInFlight.current > 0) return;
+    const now = Date.now();
+    if (now - lastVisibleRefresh.current < VISIBLE_REFRESH_MS) return;
+    lastVisibleRefresh.current = now;
+    reloadAll();
+  }, [reloadAll]);
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState !== 'visible') return;
-      const now = Date.now();
-      if (now - lastVisibleRefresh.current < VISIBLE_REFRESH_MS) return;
-      lastVisibleRefresh.current = now;
-      refresh();
+      if (document.visibilityState === 'visible') refreshOnReturn();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [refresh]);
+  }, [refreshOnReturn]);
+
+  useEffect(() => {
+    let alive = true;
+    storage.get('includeUncommitted').then((v) => { if (alive) setIncludeStore(v); }, () => { if (alive) setIncludeStore({}); });
+    const off = storage.onChange('includeUncommitted', setIncludeStore);
+    return () => { alive = false; off(); };
+  }, []);
 
   const discover = useCallback(async (): Promise<Repo[] | null> => {
     setDiscovering(true);
@@ -133,19 +193,94 @@ export function useReviewData(state: UrlState): ReviewData {
     return () => { alive = false; };
   }, [repo, reload]);
 
-  // The comparison itself.
-  const summaryKey = `${repo}\0${base}\0${compare}`;
-  const wantSummary = !!repo && !!base && !!compare && base !== compare;
+  // Worktrees, alongside the branches: same triggers (page load, repo change, Refresh, Fetch), plus the base,
+  // which the ahead/behind counts are measured against. They wait for the branches so the base has had its
+  // chance to resolve; with no base to be had they load without one (ahead/behind come back null) rather than
+  // leave the panel waiting. Opening the panel reads this; it never refetches.
+  const worktreesKey = `${repo}\0${base ?? ''}`;
+  const branchList = repo ? forKey(branchesRes, repo) : null;
+  const baseSettled = !!base || (!!branchList && pickDefaults(branchList, { compare }).base === null);
+  const wantWorktrees = worktreesSupported && !!repo && !!branchList && baseSettled;
   useEffect(() => {
-    if (!wantSummary) return;
+    if (!wantWorktrees) return;
+    let alive = true;
+    setWorktreesErr(null);
+    hostClient.call<Worktree[]>('listWorktrees', base ? { repo, base } : { repo }).then(
+      (list) => { if (alive) setWorktreesRes({ key: worktreesKey, value: list }); },
+      (e) => { if (alive) setWorktreesErr({ key: worktreesKey, value: toRpcError(e).message }); },
+    );
+    return () => { alive = false; };
+  }, [wantWorktrees, worktreesKey, repo, base, reload]);
+
+  const worktreeList = wantWorktrees ? forKey(worktreesRes, worktreesKey) : null;
+  const worktreesPending = wantWorktrees && !worktreeList && !forKey(worktreesErr, worktreesKey);
+  const workingCopy = compare ? workingCopyFor(currentRepo, branchList, worktreeList, worktreesPending, compare) : null;
+  const includeKey = repo && compare ? JSON.stringify([repo, compare]) : null;
+  const includeUncommitted = !!includeKey && includeStore?.[includeKey] === true;
+  // The worktree to read uncommitted changes from: null for none, undefined while that isn't known yet. The
+  // summary waits for it only when the switch is on, so with it off requests are exactly as before.
+  const summaryWorktree: string | null | undefined = includeStore === null ? undefined
+    : !includeUncommitted ? null
+    : worktreesSupport === null ? undefined
+    : !worktreesSupport ? null
+    : workingCopy;
+
+  const setIncludeUncommitted = useCallback((on: boolean) => {
+    if (!includeKey) return;
+    if (on) setLost(null); // turning it on is a request to try the worktree, even after a fallback
+    setIncludeStore((cur) => ({ ...cur, [includeKey]: on }));
+    void (async () => {
+      try {
+        const store = await storage.get('includeUncommitted');
+        await storage.set('includeUncommitted', { ...store, [includeKey]: on });
+      } catch { /* the choice still applies to this page */ }
+    })();
+  }, [includeKey]);
+
+  // While uncommitted changes are shown, coming back to the window re-reads them (there is no file watching).
+  useEffect(() => {
+    if (!summaryWorktree) return;
+    window.addEventListener('focus', refreshOnReturn);
+    return () => window.removeEventListener('focus', refreshOnReturn);
+  }, [summaryWorktree, refreshOnReturn]);
+
+  // The comparison itself.
+  const summaryKey = `${repo}\0${base}\0${compare}\0${summaryWorktree ?? ''}`;
+  const wantSummary = !!repo && !!base && !!compare && base !== compare;
+  const summaryReady = summaryWorktree !== undefined;
+  useEffect(() => {
+    if (!wantSummary || !summaryReady) return;
     let alive = true;
     setSummaryErr(null);
-    hostClient.call<CompareSummary>('compareSummary', { repo, base, compare }).then(
+    const plain = { repo, base, compare };
+    // After a failure for this key, only an explicit refresh (or a new key) tries the worktree again.
+    const tryWorktree = !!summaryWorktree && (retryWorktree.current || lostRef.current?.key !== summaryKey);
+    retryWorktree.current = false;
+    const load = tryWorktree
+      ? hostClient.call<CompareSummary>('compareSummary', { ...plain, worktreePath: summaryWorktree }).then(
+        (s) => { if (alive) setLost(null); return s; },
+        async (e) => {
+          // Whatever went wrong reading the disk (worktree moved on, git failed, too slow), the committed
+          // changes are still worth showing; the banner says why and keeps "Hide them" in reach.
+          const err = toRpcError(e);
+          const why = err.code === 'BAD_PARAMS'
+            ? `That worktree no longer has ${compare} checked out.`
+            : `Couldn't read uncommitted changes: ${err.message}`;
+          const s = await hostClient.call<CompareSummary>('compareSummary', plain);
+          if (alive) setLost({ key: summaryKey, value: why });
+          return s;
+        },
+      )
+      : hostClient.call<CompareSummary>('compareSummary', plain);
+    summariesInFlight.current++;
+    // Counted until it settles, even if this effect is cleaned up first: the host is still working on it.
+    void load.finally(() => { summariesInFlight.current--; }).catch(() => {});
+    load.then(
       (s) => { if (alive) setSummaryRes({ key: summaryKey, value: s }); },
       (e) => { if (alive) setSummaryErr({ key: summaryKey, value: toRpcError(e) }); },
     );
     return () => { alive = false; };
-  }, [wantSummary, summaryKey, repo, base, compare, reload]);
+  }, [wantSummary, summaryReady, summaryKey, summaryWorktree, repo, base, compare, reload]);
 
   const fetchRemote = useCallback(async () => {
     if (!repo) return;
@@ -173,9 +308,18 @@ export function useReviewData(state: UrlState): ReviewData {
   const summaryError = wantSummary ? forKey(summaryErr, summaryKey) : null;
   const error = branchError ?? summaryError ?? (allRepos.length === 0 ? discoverError : null);
   const loading = !error && ((!!repo && !branches) || (wantSummary && !summary));
+  const changedFiles = worktreesSupported && workingCopy && worktreeList
+    ? worktreeList.find((w) => w.path === workingCopy || (w.isMain && workingCopy === currentRepo?.path))?.changedFiles
+    : null;
 
   return {
-    repos, currentRepo, branches, summary, mergeBase: summary?.mergeBase ?? null,
+    repos, currentRepo, branches, summary, worktreesSupported,
+    worktrees: worktreeList,
+    worktreesError: wantWorktrees ? forKey(worktreesErr, worktreesKey) : null,
+    worktreeChanges: workingCopy && changedFiles ? { path: workingCopy, count: changedFiles } : null,
+    includeUncommitted, setIncludeUncommitted,
+    worktreeNotice: summary ? forKey(lost, summaryKey) : null,
+    mergeBase: summary?.mergeBase ?? null,
     loading, error, discovering, fetching, refreshing,
     fetchError: repo ? forKey(fetchErr, repo) : null,
     refresh, fetchRemote, rescan,

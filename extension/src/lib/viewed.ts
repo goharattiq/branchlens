@@ -1,4 +1,5 @@
 import type { FileChange } from '../../../shared/types';
+import { isFullSha } from './defaults';
 
 export type ViewedState = 'unviewed' | 'viewed' | 'changedSinceViewed';
 
@@ -78,7 +79,7 @@ export function pruneViewed(
       continue;
     }
     const baseExists = existingBranches.has(base);
-    const compareExists = compare === 'HEAD' || existingBranches.has(compare);
+    const compareExists = compare === 'HEAD' || isFullSha(compare) || existingBranches.has(compare);
     if (baseExists && compareExists) next[key] = blob;
   }
   return next;

@@ -97,7 +97,7 @@ FITS YOUR WORKFLOW
 • Skip rules (.gitignore syntax) fold away lockfiles, build output and minified files.
 • Light, dark and system themes.
 
-Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it.
+Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it. While you type a project folder, the helper lists folder names (never files or their contents) under your home folder to suggest completions; nothing is stored or sent anywhere.
 
 REQUIREMENT: BranchLens uses a small open-source helper that runs your real git on your Mac (macOS, Node.js 18+, git). Install it once:
   1. Get the code: https://github.com/goharattiq/branchlens
@@ -124,7 +124,9 @@ Show the committed changes on a local git branch as a GitHub-style pull-request 
 
 - `nativeMessaging`: The extension's only data source is a local helper program, installed by the user, that runs
   read-only git commands on repositories in folders the user chose. Native messaging is how the review page asks it for
-  branches, commits and diffs. Without it the extension can't show anything.
+  branches, commits and diffs. While the user types a project folder it also lists folder names (never files or their
+  contents) under the user's home folder to suggest completions; nothing is stored or sent. Without it the extension
+  can't show anything.
 - `storage`: Saves the user's settings (skip rules, hidden repos, view preferences), the last base/compare branches per
   repo, which files were marked "Viewed" and the user's private line notes, in the user's own browser profile.
 - Host access `https://github.com/*` (content script): On github.com compare and pull request pages, the extension

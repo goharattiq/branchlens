@@ -24,6 +24,7 @@ vi.mock('../src/lib/hostClient', async (importOriginal) => {
 
 import { App } from '../src/review/App';
 import { RpcError } from '../src/lib/hostClient';
+import { __resetHostInfo } from '../src/lib/helperInfo';
 
 const NOW = Math.floor(Date.now() / 1000);
 
@@ -97,6 +98,7 @@ const SUMMARY = '3 commits · 5 files changed · +40 −12';
 const lastRepoState = () => (data.repoState as any) ?? {};
 
 beforeEach(() => {
+  __resetHostInfo();
   host.call.mockReset();
   host.onStatus.mockReset();
   host.onStatus.mockImplementation((cb: (s: string) => void) => {
@@ -158,6 +160,22 @@ describe('App: setup screens', () => {
     await waitFor(() => expect(calls('addRoot')).toEqual([['addRoot', { path: '~/projects' }]]));
     await waitFor(() => expect(calls('discoverRepos').length).toBeGreaterThan(0));
     expect(await screen.findByText(/No git repositories found/)).toBeTruthy();
+  });
+
+  it('completes the first-run folder with the helper and adds the highlighted suggestion', async () => {
+    handlers.getRoots = () => [];
+    handlers.addRoot = () => ['/Users/me/projects'];
+    handlers.discoverRepos = () => [];
+    handlers.hostInfo = () => ({ version: '0.3.0', gitVersion: '2.50.1', supportsListDirs: true });
+    handlers.listDirs = () => ({ dirs: ['/Users/me/projects'], home: '/Users/me' });
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByText('Add your projects folder')).toBeTruthy();
+    await user.type(await screen.findByRole('combobox', { name: 'Projects folder path' }), '~/pro');
+    await screen.findByRole('option', { name: '~/projects' });
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() => expect(calls('addRoot')).toEqual([['addRoot', { path: '~/projects' }]]));
+    await waitFor(() => expect(calls('discoverRepos').length).toBeGreaterThan(0));
   });
 
   it('shows the host error when adding the folder fails', async () => {
@@ -606,5 +624,115 @@ describe('App: GitHub hand-off', () => {
     await screen.findByText(SUMMARY);
     await user.click(within(banner).getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
+describe('App: worktrees', () => {
+  const repoW: Repo = { ...repoA, worktrees: ['/w/wip'] };
+  const wtRow = {
+    path: '/w/wip', isMain: false, branch: 'wip', head: 'a'.repeat(40), locked: false, lockReason: null, prunable: false,
+    missing: false, ahead: 2, behind: 0, changedFiles: 1, lastCommitTime: NOW - 7200,
+  };
+  const withWorktrees = (flag: boolean) => {
+    installChrome({ repoCache: { repos: [repoW, repoB], scannedAt: 1 } });
+    setupHost({
+      discoverRepos: () => [repoW, repoB],
+      hostInfo: () => ({ version: '0.2.0', gitVersion: '2.50.1', supportsRemergeDiff: true, ...(flag ? { supportsWorktrees: true } : {}) }),
+      listWorktrees: () => [wtRow],
+    });
+    history.replaceState(null, '', `/?repo=${encodeURIComponent(repoA.id)}&base=origin/develop&compare=feature/TXT-1&tab=commits`);
+  };
+
+  it('loads worktrees with the branches, shows the badge, and opening the panel does not refetch', async () => {
+    withWorktrees(true);
+    const user = userEvent.setup();
+    render(<App />);
+    const button = await screen.findByRole('button', { name: 'Worktrees (1)' });
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(1));
+    expect(calls('listWorktrees')[0][1]).toEqual({ repo: repoA.id, base: 'origin/develop' });
+    await user.click(button);
+    expect(await screen.findByText('↑2 ↓0')).toBeTruthy();
+    expect(calls('listWorktrees')).toHaveLength(1);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(2));
+  });
+
+  it('a row switches compare to the branch and shows Files changed', async () => {
+    withWorktrees(true);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
+    await user.click(await screen.findByRole('button', { name: 'Review wip' }));
+    await waitFor(() => expect(location.search).toContain('compare=wip'));
+    expect(location.search).toContain('tab=files');
+  });
+
+  it('Fetch also reloads the worktrees', async () => {
+    withWorktrees(true);
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Fetch' }));
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(2));
+    expect(calls('fetch')).toHaveLength(1);
+  });
+
+  it('selecting a detached worktree row keeps compare on its sha', async () => {
+    withWorktrees(true);
+    const sha = 'd'.repeat(40);
+    handlers.listWorktrees = () => [{ ...wtRow, path: '/w/old', branch: null, head: sha }];
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
+    await user.click(await screen.findByRole('button', { name: 'Review (detached ddddddd)' }));
+    await waitFor(() => expect(location.search).toContain(`compare=${sha}`));
+    await waitFor(() => expect(calls('compareSummary').some((c) => c[1].compare === sha)).toBe(true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(location.search).toContain(`compare=${sha}`);
+    expect(location.search).toContain('tab=files');
+  });
+
+  it('with no resolvable base, lists worktrees without a base and the panel shows rows', async () => {
+    withWorktrees(true);
+    // Only one branch: nothing to be a base.
+    handlers.listBranches = () => ({ branches: [br('solo')], current: 'solo', originHead: null });
+    history.replaceState(null, '', `/?repo=${encodeURIComponent(repoA.id)}&tab=commits`);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
+    expect(await screen.findByText('/w/wip')).toBeTruthy();
+    expect(calls('listWorktrees')).toHaveLength(1);
+    expect(calls('listWorktrees')[0][1]).toEqual({ repo: repoA.id });
+  });
+
+  it('refetches worktrees when the base changes', async () => {
+    withWorktrees(true);
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(1));
+    await user.click(pickerButton('Base'));
+    await user.click(await screen.findByRole('option', { name: /^main/ }));
+    await waitFor(() => expect(calls('listWorktrees')).toHaveLength(2));
+    expect(calls('listWorktrees')[1][1]).toEqual({ repo: repoA.id, base: 'main' });
+  });
+
+  it('with a helper that lacks supportsWorktrees there is no button and no listWorktrees call', async () => {
+    withWorktrees(false);
+    render(<App />);
+    await screen.findByText(SUMMARY);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('button', { name: /Worktrees/ })).toBeNull();
+    expect(calls('listWorktrees')).toHaveLength(0);
+  });
+
+  it('a failing listWorktrees leaves the page alone and is shown in the panel', async () => {
+    withWorktrees(true);
+    handlers.listWorktrees = () => { throw new RpcError('GIT_FAILED', 'worktree list failed'); };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText(SUMMARY);
+    await user.click(await screen.findByRole('button', { name: 'Worktrees (1)' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('worktree list failed');
   });
 });

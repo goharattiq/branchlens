@@ -143,6 +143,23 @@ describe('tooltips', () => {
     vi.advanceTimersByTime(500);
     expect(document.querySelector('.tip-bubble')!.classList.contains('is-shown')).toBe(true);
   });
+
+  it('typing that removes the hovered control (a picker filter) drops its bubble', () => {
+    vi.useFakeTimers();
+    initTooltips();
+    const input = document.createElement('input');
+    const opt = document.createElement('span');
+    opt.setAttribute('data-tooltip', 'feat/a-very-long-branch-name');
+    document.body.append(input, opt);
+    opt.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    vi.advanceTimersByTime(1000);
+    const shown = () => document.querySelector('.tip-bubble')!.classList.contains('is-shown');
+    expect(shown()).toBe(true);
+    opt.remove(); // the filter no longer matches it
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    vi.advanceTimersByTime(50);
+    expect(shown()).toBe(false);
+  });
 });
 
 describe('pre-flight', () => {

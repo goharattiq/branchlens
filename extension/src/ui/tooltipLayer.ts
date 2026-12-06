@@ -124,6 +124,11 @@ export function initTooltips(): void {
     if (el && el === current) hide();
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  // Typing can remove the hovered control (a picker's filter drops options) without any pointer event,
+  // which would leave the bubble pointing at nothing. Check once the UI has re-rendered.
+  document.addEventListener('input', () => {
+    setTimeout(() => { if (current && !current.isConnected) hide(); }, 0);
+  });
   // A scroll that moves the anchor would leave the bubble drifting, so drop it. Scrolls of a container
   // that doesn't hold the anchor (the diff list under the fixed toolbar, say) leave it where it is.
   window.addEventListener('scroll', (e) => {
