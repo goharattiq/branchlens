@@ -144,7 +144,7 @@ curl -fsSL https://raw.githubusercontent.com/goharattiq/branchlens/main/install/
 
 [`install/get.sh`](install/get.sh) downloads the prebuilt helper from the latest GitHub release into `~/.branchlens`
 and registers it with Chrome: no checkout, no `npm install`, no build. Run the same command again to update the
-helper. Set `BRANCHLENS_VERSION=v1.2.0` (for example) to install a specific release.
+helper. Set `BRANCHLENS_VERSION=v1.3.0` (for example) to install a specific release.
 
 Or build it yourself, from a checkout:
 

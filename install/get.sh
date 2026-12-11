@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/goharattiq/branchlens/main/install/get.sh | bash
 #
 #   get.sh [--prefix DIR] [--manifest-dir DIR]
-# BRANCHLENS_VERSION=v1.2.0         installs that release instead of the latest one.
+# BRANCHLENS_VERSION=v1.3.0         installs that release instead of the latest one.
 # BRANCHLENS_HOST_URL=URL           downloads the host archive from URL instead (the tests use a file:// URL).
 # BRANCHLENS_INSTALL_NODE=/path/to/node uses that node instead of the one your login shell finds.
 #
