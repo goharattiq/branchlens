@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.1.2 (matching the version in package.json and extension/manifest.json) to build the
-# extension zip, publish a GitHub release with it attached, and submit it to the Chrome Web Store.
+# extension zip and the prebuilt helper (which install/get.sh downloads), publish a GitHub release with both
+# attached, and submit the zip to the Chrome Web Store.
 # Run it by hand from the Actions tab to redo a release for an existing tag, or to upload without submitting.
 on:
   push:
@@ -63,11 +64,18 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run package
+      - run: npm run package:host
 
       - uses: actions/upload-artifact@v4
         with:
           name: extension-zip
           path: release/${{ steps.version.outputs.zip }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-archive
+          path: release/branchlens-host.tar.gz
           if-no-files-found: error
 
   github-release:
@@ -81,6 +89,10 @@ jobs:
         with:
           name: extension-zip
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-archive
+
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,9 +101,9 @@ jobs:
           ZIP: ${{ needs.build.outputs.zip }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ZIP" --clobber
+            gh release upload "$TAG" "$ZIP" branchlens-host.tar.gz --clobber
           else
-            gh release create "$TAG" "$ZIP" --verify-tag --title "BranchLens $VERSION" --generate-notes
+            gh release create "$TAG" "$ZIP" branchlens-host.tar.gz --verify-tag --title "BranchLens $VERSION" --generate-notes
           fi
 
   chrome-web-store:

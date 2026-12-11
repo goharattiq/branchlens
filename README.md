@@ -136,6 +136,18 @@ flowchart LR
 
 **Prerequisites** → macOS · Google Chrome · Node.js 18+ · git (2.36+ recommended for the merge-commit view)
 
+**Quick install** (the same command the extension shows on first run): paste into Terminal.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/goharattiq/branchlens/main/install/get.sh | bash
+```
+
+[`install/get.sh`](install/get.sh) downloads the prebuilt helper from the latest GitHub release into `~/.branchlens`
+and registers it with Chrome: no checkout, no `npm install`, no build. Run the same command again to update the
+helper. Set `BRANCHLENS_VERSION=v1.3.0` (for example) to install a specific release.
+
+Or build it yourself, from a checkout:
+
 ```bash
 # 1 ── Install dependencies
 npm install
@@ -318,7 +330,8 @@ page. It needs a Chromium already cached by Playwright (`~/Library/Caches/ms-pla
 [docs/chrome-web-store.md](docs/chrome-web-store.md) for the listing text, the Privacy-tab answers and the steps.
 
 **🚀 Releases.** Pushing a `v<version>` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml): it
-tests and packages the extension, attaches the zip to a GitHub release and submits it to the Chrome Web Store. See
+tests and packages the extension and the prebuilt helper (`npm run package:host` → `release/branchlens-host.tar.gz`,
+which `install/get.sh` downloads), attaches both to a GitHub release and submits the zip to the Chrome Web Store. See
 [Automated releases](docs/chrome-web-store.md#automated-releases) for the one-time secret setup.
 
 **🔬 Check against a real repo.** This is read-only and compares the host's numbers with `git diff --shortstat`:
@@ -370,7 +383,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 - 🔺 **Three-dot, renames on.** The branch diff is always `base...compare` with rename detection, so it matches GitHub's PR page.
 - 🐚 **Never a shell.** Git always runs through `execFile` with an argument array, never a shell string.
 - 🗂️ **The host owns the project folders.** Every repo path must resolve inside one of them, and the page can only change the list through `getRoots`, `addRoot` and `removeRoot`.
-- 🪪 **Known origins only.** The host manifest only allows the dev ID in `extension/extension-id.txt` and the Chrome Web Store ID in `extension/store-extension-id.txt`.
+- 🪪 **Known origins only.** The host manifest only allows the dev ID in `extension/extension-id.txt` and the Chrome Web Store ID in `extension/store-extension-id.txt` (`install/get.sh` carries a copy of both; the installer test checks they match).
 - 🔎 **Validate before use.** Refs are checked before git sees them, and file paths always go after `--`.
 - 📦 **Stay under 1 MB.** Chrome drops any native message over 1 MB, so the file list and each file's diff are fetched separately, and a very large diff waits for a "load anyway".
 - 🔀 **Merges aren't yours.** A merge commit is never diffed against its first parent, and commit ranges never include one.
@@ -382,8 +395,8 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 
 | Symptom | Fix |
 |---|---|
-| **"Install the git helper"** screen, or host not found | Re-run `./install/install.sh`, then reload the Review tab. The host only accepts the IDs in `extension/extension-id.txt` (unpacked `extension/dist`) and `extension/store-extension-id.txt` (Chrome Web Store). "Access to the specified native messaging host is forbidden" means the installed helper predates one of those IDs: re-run the installer. |
-| It stopped working after switching Node versions (nvm, etc.) | The installer records the absolute path of the `node` it found. Switch to the Node you want and re-run `./install/install.sh`. |
+| **"Install the git helper"** screen, or host not found | Expected on a first install: run the command on that screen (or, from a checkout, `./install/install.sh`), then return to the Review tab, which reconnects by itself. The host only accepts the IDs in `extension/extension-id.txt` (unpacked `extension/dist`) and `extension/store-extension-id.txt` (Chrome Web Store). "Access to the specified native messaging host is forbidden" means the installed helper predates one of those IDs: re-run the installer. |
+| It stopped working after switching Node versions (nvm, etc.) | The installer records the absolute path of the `node` it found. Switch to the Node you want and re-run the installer (the quick-install command, or `./install/install.sh` from a checkout). |
 | A repo is missing | It must be inside a project folder (Settings), at most 4 levels deep, and not hidden. Use **Rescan**, and check that it isn't under a folder named `node_modules`, `dist`, `build`, `.venv`, `venv` or `.cache` (those aren't scanned). |
 | Fetch fails | The error is git's own. Run `git fetch` in a terminal (for example to enter an SSH passphrase), then press Fetch again. Fetch on a repo with no remote succeeds without doing anything. |
 | Merge commit view is empty or odd | It needs git 2.36 or newer. Older versions fall back to a combined diff. |
@@ -416,7 +429,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 | `extension/` | The Chrome extension: `manifest.json`, the Review page (`src/review/`), the Settings page (`src/options/`), shared logic (`src/lib/`) and the service worker (`src/sw.ts`). `extension-id.txt` holds the pinned ID. |
 | `host/` | The native messaging host: message framing, the RPC methods, repo discovery, config and the `git` runner. |
 | `shared/` | Types shared by the extension and the host: the RPC methods, error codes and data shapes. |
-| `install/` | `install.sh`, the launcher template and the installer test. |
+| `install/` | `get.sh` (installs the prebuilt helper), `install.sh` (builds and installs from a checkout), the launcher template and the installer test. |
 | `scripts/` | The demo repo generator, the e2e runner and the real-repo check. |
 | `docs/` | The design spec and the implementation plan. |
 

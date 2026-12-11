@@ -1,6 +1,6 @@
 {
   "name": "branchlens",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "scripts": {
     "test": "vitest run",
@@ -12,6 +12,7 @@
     "test:e2e": "node scripts/e2e.mjs",
     "screenshots": "npm run build && BRANCHLENS_E2E_SHOTS=docs/screenshots node scripts/e2e.mjs",
     "package": "node scripts/package-ext.mjs",
+    "package:host": "node scripts/package-host.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "devDependencies": {

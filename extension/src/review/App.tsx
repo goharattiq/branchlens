@@ -24,7 +24,20 @@ export function App() {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  if (status === 'notInstalled') return <SetupScreen />;
+  // While the helper is missing, look for it again whenever the user comes back to this tab
+  // (typically from Terminal, having just run the installer), so no manual reload is needed.
+  useEffect(() => {
+    if (status !== 'notInstalled') return;
+    const check = () => { if (document.visibilityState === 'visible') retry(); };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [status, retry]);
+
+  if (status === 'notInstalled') return <SetupScreen onRetry={retry} />;
   if (rootsError) return <HostErrorScreen message={rootsError} onRetry={retry} />;
   if (!roots) return <ConnectingScreen />;
   if (roots.length === 0) return <AddRootScreen onAdded={setRoots} />;

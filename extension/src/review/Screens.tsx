@@ -3,6 +3,7 @@ import type { Repo } from '../../../shared/types';
 import { hostClient } from '../lib/hostClient';
 import { storage } from '../lib/storage';
 import { Blankslate } from '../ui/Blankslate';
+import { CopyButton } from '../ui/CopyButton';
 import { FolderPathInput } from '../ui/FolderPathInput';
 import { Icon } from '../ui/Icon';
 
@@ -15,21 +16,44 @@ export function ConnectingScreen() {
   );
 }
 
-export function SetupScreen() {
+/** One paste into Terminal: download the prebuilt helper and register it with Chrome (install/get.sh). */
+export const INSTALL_COMMAND =
+  'curl -fsSL https://raw.githubusercontent.com/goharattiq/branchlens/main/install/get.sh | bash';
+
+/** First run: the extension is installed but the native helper is not. `onRetry` looks for it again. */
+export function SetupScreen({ onRetry }: { onRetry(): void }) {
   return (
-    <Blankslate illustration="unplugged" title="Install the git helper" headingLevel={1} spacious>
-      <p>BranchLens needs a small helper program that runs git on your machine. It isn't installed yet.</p>
+    <Blankslate
+      illustration="unplugged" title="One more step: install the git helper" headingLevel={1} spacious
+      action={<button type="button" className="button" onClick={onRetry}><Icon name="sync" />Check again</button>}
+    >
+      <p>
+        BranchLens reads your repositories through a small helper program that runs git on your Mac.
+        Every new install needs it once.
+      </p>
       <ol className="steps">
+        <li>Open <strong>Terminal</strong> (macOS, with Node.js 18+ and git installed)</li>
         <li>
-          Get the code from{' '}
-          <a href="https://github.com/goharattiq/branchlens#-ignition-sequence" target="_blank" rel="noreferrer">
-            github.com/goharattiq/branchlens
-          </a>{' '}
-          (macOS, Node.js 18+ and git required)
+          Paste this command and press Return:
+          <div className="install-command">
+            <code>{INSTALL_COMMAND}</code>
+            <CopyButton text={INSTALL_COMMAND} label="Copy install command" className="button primary">
+              <Icon name="copy" />Copy
+            </CopyButton>
+          </div>
         </li>
-        <li>In that folder run <code>npm install</code>, then <code>./install/install.sh</code></li>
-        <li>Reload this page</li>
+        <li>Come back to this tab. BranchLens connects by itself once the helper is installed.</li>
       </ol>
+      <p className="install-help">
+        Want to see what it does first? Read{' '}
+        <a href="https://github.com/goharattiq/branchlens/blob/main/install/get.sh" target="_blank" rel="noreferrer">
+          the install script
+        </a>{' '}
+        or{' '}
+        <a href="https://github.com/goharattiq/branchlens#-install" target="_blank" rel="noreferrer">
+          build the helper from source
+        </a>.
+      </p>
     </Blankslate>
   );
 }
