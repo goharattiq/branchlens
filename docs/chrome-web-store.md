@@ -100,9 +100,9 @@ FITS YOUR WORKFLOW
 Read-only: nothing is written to your repository. The Fetch button runs git fetch --prune only when you press it. While you type a project folder, the helper lists folder names (never files or their contents) under your home folder to suggest completions; nothing is stored or sent anywhere.
 
 REQUIREMENT: BranchLens uses a small open-source helper that runs your real git on your Mac (macOS, Node.js 18+, git). Install it once:
-  1. Get the code: https://github.com/goharattiq/branchlens
-  2. Run: npm install && ./install/install.sh
-  3. Click the BranchLens toolbar icon and add the folder that holds your repositories.
+  1. Open Terminal and run: curl -fsSL https://raw.githubusercontent.com/goharattiq/branchlens/main/install/get.sh | bash
+  2. Click the BranchLens toolbar icon and add the folder that holds your repositories.
+The helper's code is at https://github.com/goharattiq/branchlens
 
 Privacy: no tracking, no telemetry, no accounts, no servers. Your code, notes and settings stay on your computer. On github.com, BranchLens reads only the page address and branch names to show its button, and sends nothing anywhere.
 ```
@@ -150,7 +150,7 @@ no creditworthiness use).
 ## 6. Test instructions for the reviewer (Test instructions tab)
 
 ```text
-BranchLens needs a local companion program (native messaging host) and macOS. Without it the extension shows an "Install the git helper" screen, which is the expected state.
+BranchLens needs a local companion program (native messaging host) and macOS. Without it the extension shows a "One more step: install the git helper" screen, which is the expected state.
 
 To test fully on macOS with Node.js 18+ and git:
 1. git clone https://github.com/goharattiq/branchlens && cd branchlens
@@ -175,8 +175,9 @@ Click **Submit for review**. Reviews usually take from a few days to a few weeks
    ```
 
 3. The **Release** workflow checks that the tag, `package.json` and `manifest.json` agree, runs the typecheck and tests,
-   builds `branchlens-<version>.zip`, then in parallel:
-   - creates the GitHub release `BranchLens <version>` with generated notes and the zip attached;
+   builds `branchlens-<version>.zip` and the prebuilt helper `branchlens-host.tar.gz`, then in parallel:
+   - creates the GitHub release `BranchLens <version>` with generated notes and both files attached (`install/get.sh`
+     downloads the helper from the latest release, so every release must carry it);
    - uploads the zip to the store item in `extension/store-extension-id.txt` and submits it for review.
 
 The store refuses a version it has already received, so every release needs a new version number.

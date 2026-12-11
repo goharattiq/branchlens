@@ -123,9 +123,9 @@ describe('App: setup screens', () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     render(<App />);
-    expect(await screen.findByText(/git clone .*install\.sh/)).toBeTruthy();
+    expect(await screen.findByText(/^curl .*install\/get\.sh \| bash$/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Copy install command' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^git clone .* && \.\/install\/install\.sh$/)));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^curl -fsSL https:\/\/\S+\/install\/get\.sh \| bash$/)));
   });
 
   it('connects by itself when the user returns to the tab after installing the helper', async () => {
@@ -134,7 +134,7 @@ describe('App: setup screens', () => {
     let report!: (s: string) => void;
     host.onStatus.mockImplementation((cb: (s: string) => void) => { report = cb; cb('notInstalled'); return () => {}; });
     render(<App />);
-    await screen.findByText(/install\.sh/);
+    await screen.findByText(/get\.sh \| bash/);
     handlers.getRoots = () => { report('connected'); return ['/p']; };
     fireEvent.focus(window);
     await screen.findByText(SUMMARY);
@@ -146,7 +146,7 @@ describe('App: setup screens', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
     await waitFor(() => expect(calls('getRoots').length).toBe(2));
-    expect(screen.getByText(/install\.sh/)).toBeTruthy();
+    expect(screen.getByText(/get\.sh \| bash/)).toBeTruthy();
   });
 
   it('shows Connecting while nothing is known', async () => {

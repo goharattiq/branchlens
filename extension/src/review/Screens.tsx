@@ -16,9 +16,9 @@ export function ConnectingScreen() {
   );
 }
 
-/** One paste into Terminal: fetch the code, install its dependencies and register the helper with Chrome. */
+/** One paste into Terminal: download the prebuilt helper and register it with Chrome (install/get.sh). */
 export const INSTALL_COMMAND =
-  'git clone https://github.com/goharattiq/branchlens.git ~/branchlens && cd ~/branchlens && npm install && ./install/install.sh';
+  'curl -fsSL https://raw.githubusercontent.com/goharattiq/branchlens/main/install/get.sh | bash';
 
 /** First run: the extension is installed but the native helper is not. `onRetry` looks for it again. */
 export function SetupScreen({ onRetry }: { onRetry(): void }) {
@@ -45,9 +45,13 @@ export function SetupScreen({ onRetry }: { onRetry(): void }) {
         <li>Come back to this tab. BranchLens connects by itself once the helper is installed.</li>
       </ol>
       <p className="install-help">
-        Prefer to read the code first? It is all at{' '}
+        Want to see what it does first? Read{' '}
+        <a href="https://github.com/goharattiq/branchlens/blob/main/install/get.sh" target="_blank" rel="noreferrer">
+          the install script
+        </a>{' '}
+        or{' '}
         <a href="https://github.com/goharattiq/branchlens#-install" target="_blank" rel="noreferrer">
-          github.com/goharattiq/branchlens
+          build the helper from source
         </a>.
       </p>
     </Blankslate>
