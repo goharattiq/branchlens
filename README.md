@@ -136,6 +136,14 @@ flowchart LR
 
 **Prerequisites** → macOS · Google Chrome · Node.js 18+ · git (2.36+ recommended for the merge-commit view)
 
+**Quick install** (the same command the extension shows on first run): paste into Terminal.
+
+```bash
+git clone https://github.com/goharattiq/branchlens.git ~/branchlens && cd ~/branchlens && npm install && ./install/install.sh
+```
+
+Or step by step, from a checkout:
+
 ```bash
 # 1 ── Install dependencies
 npm install
@@ -382,7 +390,7 @@ node scripts/check-real-repo.mjs <repo> [base] [--root DIR]
 
 | Symptom | Fix |
 |---|---|
-| **"Install the git helper"** screen, or host not found | Re-run `./install/install.sh`, then reload the Review tab. The host only accepts the IDs in `extension/extension-id.txt` (unpacked `extension/dist`) and `extension/store-extension-id.txt` (Chrome Web Store). "Access to the specified native messaging host is forbidden" means the installed helper predates one of those IDs: re-run the installer. |
+| **"Install the git helper"** screen, or host not found | Expected on a first install: run the command on that screen (or re-run `./install/install.sh`), then return to the Review tab, which reconnects by itself. The host only accepts the IDs in `extension/extension-id.txt` (unpacked `extension/dist`) and `extension/store-extension-id.txt` (Chrome Web Store). "Access to the specified native messaging host is forbidden" means the installed helper predates one of those IDs: re-run the installer. |
 | It stopped working after switching Node versions (nvm, etc.) | The installer records the absolute path of the `node` it found. Switch to the Node you want and re-run `./install/install.sh`. |
 | A repo is missing | It must be inside a project folder (Settings), at most 4 levels deep, and not hidden. Use **Rescan**, and check that it isn't under a folder named `node_modules`, `dist`, `build`, `.venv`, `venv` or `.cache` (those aren't scanned). |
 | Fetch fails | The error is git's own. Run `git fetch` in a terminal (for example to enter an SSH passphrase), then press Fetch again. Fetch on a repo with no remote succeeds without doing anything. |

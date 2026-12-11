@@ -115,12 +115,38 @@ afterEach(cleanup);
 const pickerButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}:`) });
 
 describe('App: setup screens', () => {
-  it('shows install instructions when the host is not installed', async () => {
+  const notFound = () => { throw new RpcError('GIT_FAILED', 'Native host unavailable: Specified native messaging host not found.'); };
+
+  it('shows a one-line install command to copy when the host is not installed', async () => {
     host.status = 'notInstalled';
-    handlers.getRoots = () => { throw new RpcError('GIT_FAILED', 'Native host unavailable: Specified native messaging host not found.'); };
+    handlers.getRoots = notFound;
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     render(<App />);
-    expect(await screen.findByText(/install\.sh/)).toBeTruthy();
-    expect(screen.getByText(/Reload this page/)).toBeTruthy();
+    expect(await screen.findByText(/git clone .*install\.sh/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy install command' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^git clone .* && \.\/install\/install\.sh$/)));
+  });
+
+  it('connects by itself when the user returns to the tab after installing the helper', async () => {
+    host.status = 'notInstalled';
+    handlers.getRoots = notFound;
+    let report!: (s: string) => void;
+    host.onStatus.mockImplementation((cb: (s: string) => void) => { report = cb; cb('notInstalled'); return () => {}; });
+    render(<App />);
+    await screen.findByText(/install\.sh/);
+    handlers.getRoots = () => { report('connected'); return ['/p']; };
+    fireEvent.focus(window);
+    await screen.findByText(SUMMARY);
+  });
+
+  it('checks for the helper again on demand and stays on the setup screen while it is missing', async () => {
+    host.status = 'notInstalled';
+    handlers.getRoots = notFound;
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(calls('getRoots').length).toBe(2));
+    expect(screen.getByText(/install\.sh/)).toBeTruthy();
   });
 
   it('shows Connecting while nothing is known', async () => {
